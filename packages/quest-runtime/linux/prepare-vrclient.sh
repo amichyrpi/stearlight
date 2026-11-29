@@ -4,8 +4,15 @@ set -eu
 binary=${STEARLIGHT_STEAMVR_ROOT:-/opt/steamvr}/bin/linuxarm64/vrclient.so
 current=$(sha256sum "$binary" | cut -d ' ' -f 1)
 case "$current" in
-    044680fbaafdcd5bd4c528ba908db6282ba5addaf542393637e2929c886940f8) exit 0 ;;
-    3708feebba34ff0d4ddda5c7cf1144c700608de52da13e3e73945db88f459bbf)
+    044680fbaafdcd5bd4c528ba908db6282ba5addaf542393637e2929c886940f8|522b94928f57668f7635736b2cf6c2c08186b78f66ad3d8f1e0f4b6f99503310) exit 0 ;;
+    3708feebba34ff0d4ddda5c7cf1144c700608de52da13e3e73945db88f459bbf|8d5e78c472ac4b5a0e0021263275d90262ae1f5bb64dafb0ab37756cf78caf45)
+        # The 0.5.11 Beta rebuild (20261125.6132624) has the same code and
+        # patch sites, with a different build ID and timestamp.
+        case "$current" in
+            3708feebba34ff0d4ddda5c7cf1144c700608de52da13e3e73945db88f459bbf)
+                expected=044680fbaafdcd5bd4c528ba908db6282ba5addaf542393637e2929c886940f8 ;;
+            *) expected=522b94928f57668f7635736b2cf6c2c08186b78f66ad3d8f1e0f4b6f99503310 ;;
+        esac
         temporary="$binary.quest-cleanup"
         trap 'rm -f "$temporary"' EXIT
         cp -p "$binary" "$temporary"
@@ -20,7 +27,7 @@ case "$current" in
         # The new F1 25 special case enters the application state while the
         # event state is locked, tripping Valve's lock-order assertion.
         printf %s 3///Fw== | base64 -d | dd of="$temporary" bs=1 seek=1183484 conv=notrunc 2>/dev/null
-        [ "$(sha256sum "$temporary" | cut -d ' ' -f 1)" = 044680fbaafdcd5bd4c528ba908db6282ba5addaf542393637e2929c886940f8 ] || exit 1
+        [ "$(sha256sum "$temporary" | cut -d ' ' -f 1)" = "$expected" ] || exit 1
         mv "$temporary" "$binary"
         echo 'STEARLIGHT QUEST BROWSER TEXTURE CLEANUP GUARD READY'
         exit 0 ;;

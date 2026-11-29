@@ -42,6 +42,11 @@
   let updateStatus;
   let systemInfoStore, reportedFrameVersion;
   const stableID = 2147483600, betaID = 2147483601;
+  function attachSystemInfo(store) {
+    if (systemInfoStore === store) return;
+    systemInfoStore = store;
+    if (updateStatus) synchronizeUpdates(updateStatus);
+  }
   function synchronizeUpdates(state) {
     if (!state) return;
     updateStatus = state;
@@ -162,6 +167,9 @@
       setTimeout(synchronize, 3000);
     }
   }
+  // Steam's Vite bundles keep these objects in module scope.
+  globalThis.__stearlightDesktopInstall = install;
+  globalThis.__stearlightSystemInfo = attachSystemInfo;
   chunks.push = function (chunk) {
     for (const [id, factory] of Object.entries(chunk[1] || {})) {
       if (typeof factory !== "function") continue;
@@ -173,10 +181,7 @@
         factory(module, exports, require);
         for (const api of Object.values(module.exports || {})) {
           if (desktopAPI && api && typeof api === "object" && api.GetState && api.SetUserPassword && api.SwitchToDesktop) install(api);
-          if (systemInfo && api && typeof api === "object" && api.UpdateSystemInfo) {
-            systemInfoStore = api;
-            if (updateStatus) synchronizeUpdates(updateStatus);
-          }
+          if (systemInfo && api && typeof api === "object" && api.UpdateSystemInfo) attachSystemInfo(api);
         }
       };
     }

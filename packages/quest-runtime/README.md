@@ -60,6 +60,7 @@ It installs the bundled rootfs and starts Linux, SteamVR, and Steam itself.
 The PC launcher and an ADB connection are optional developer tools. First
 installation takes longer while the rootfs is extracted; later launches reuse
 it and preserve Steam's account data.
+
 Startup checks Steam's UI library and can restore a damaged copy from the
 matching verified Valve package. It preserves accounts, games and runtime
 adapters. The first repair may require internet; a verified cached package can
@@ -506,6 +507,27 @@ or `ADB=/path/to/adb sh post_process/quest/shell.sh` on Linux/macOS. An optional
 command argument runs a single Linux command. These scripts locate the installed
 APK's runtime automatically and require no paths from the build computer.
 
+## Updating SteamVR
+
+The bundled SteamVR version comes from the Frame recovery image used to build
+the APK. Update it in Steam under **Settings → System** using the **OS Update
+Channel** and **Apply**. SteamOS Stable and Beta can ship different SteamVR
+versions. The separate Steam client channel only controls the Steam client.
+When the OS update is ready, quit Stearlight from the Quest menu and reopen it
+to activate the new SteamVR runtime.
+
+If Apply fails, collect the updater result before retrying. If the update is
+staged but the previous version returns after reopening, collect the startup
+log as well:
+
+```sh
+adb shell run-as net.stearlight.quest cat files/rootfs/home/stearlight/.cache/stearlight/os-update/progress.json
+adb shell run-as net.stearlight.quest cat files/tmp/quest-runtime-monitor.log > runtime-monitor.log
+```
+
+Include the OS update channel, APK commit from `BUILD.json`, and free storage.
+Review the startup log before sharing it.
+
 ## Building the APK
 
 GitHub Actions builds the ARM64 rootfs on `ubuntu-24.04-arm`, then builds the
@@ -537,6 +559,8 @@ bash build_files/quest/extract-rootfs.sh build/rootfs-input/frame-rootfs.tar.zst
 The rootfs step mounts the checksum-pinned public Frame recovery read-only,
 assembles the clean rootfs and stages its Plasma and Chromium files. It builds
 no VM disk. ARM64 Docker execution is required; CI uses a native ARM runner.
+In a chroot, the host must also make loop devices available and allow the
+read-only Btrfs mount used by the rootfs build.
 Use `build/quest-root` as `--root` below; it already contains the staged desktop,
 so `--frame-desktop-root` can be omitted. Build directories need substantial
 free space; CI keeps the rootfs and APK stages on separate runners.
