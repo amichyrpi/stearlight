@@ -7,6 +7,32 @@ import secrets
 import sys
 from frame_menus import enable_performance_tab, enable_window_icons, enable_playspace_icon
 
+
+def vite_bridge(data):
+    # Bind the same APIs the Webpack adapter discovers through module exports.
+    if b'SteamOSManager.SetUserPassword#1' not in data or b'Updated Steam Version Info:' not in data:
+        return None
+    if (data.count(b'globalThis.__stearlightDesktopInstall?.(') == 1
+            and data.count(b'globalThis.__stearlightSystemInfo?.(this);') == 1):
+        return data
+    namespace = re.compile(rb'\.SendMsgSetSteamVRPath=[\w$]+\}\)\((?P<api>[\w$]+)\|\|=\{\}\);')
+    store = b'async UpdateSystemInfo(){this.m_systemInfoPromise=SteamClient.System.GetSystemInfo();'
+    matches = list(namespace.finditer(data))
+    if len(matches) != 1 or data.count(store) != 1:
+        return None
+    match = matches[0]
+    data = (data[:match.end()] + b'globalThis.__stearlightDesktopInstall?.(' + match['api']
+            + b');' + data[match.end():])
+    return data.replace(store, store.replace(b'{', b'{globalThis.__stearlightSystemInfo?.(this);', 1))
+
+
+def write_bundle(path, data):
+    temporary = path.with_suffix('.desktop-next')
+    temporary.write_bytes(data)
+    temporary.chmod(path.stat().st_mode & 0o777)
+    temporary.replace(path)
+
+
 root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('/opt/steam')
 state = Path('/home/stearlight/.local/state/stearlight-desktop')
 state.mkdir(parents=True, exist_ok=True)
@@ -29,10 +55,8 @@ data = enable_playspace_icon(enable_window_icons(enable_performance_tab(data.dec
 bridge = '\n'.join(Path('/opt/quest', name).read_text() for name in
                    ('desktop-ui-bridge.js', 'frame-menu-bridge.js'))
 bridge = bridge.replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token.read_text().strip())).encode()
-temporary = library.with_suffix('.desktop-next')
-temporary.write_bytes(begin + bridge + b'\n' + end + data)
-temporary.chmod(library.stat().st_mode & 0o777)
-temporary.replace(library)
+prefix = begin + bridge + b'\n' + end
+write_bundle(library, prefix + data)
 
 # The newer library entry imports the dashboard from a separate bundle.
 # Read its import instead of pinning the bundle name to a Steam update.
@@ -44,9 +68,10 @@ if entry.is_file() and entry != library:
         if not dock.is_file():
             continue
         original = dock.read_bytes()
-        updated = enable_playspace_icon(original.decode()).encode()
+        native = original.split(end, 1)[1] if original.startswith(begin) else original
+        updated = enable_playspace_icon(native.decode()).encode()
+        vite = vite_bridge(updated)
+        if vite is not None:
+            updated = prefix + vite
         if updated != original:
-            temporary = dock.with_suffix('.desktop-next')
-            temporary.write_bytes(updated)
-            temporary.chmod(dock.stat().st_mode & 0o777)
-            temporary.replace(dock)
+            write_bundle(dock, updated)
