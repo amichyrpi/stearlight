@@ -513,6 +513,8 @@ The bundled SteamVR version comes from the Frame recovery image used to build
 the APK. Update it in Steam under **Settings → System** using the **OS Update
 Channel** and **Apply**. SteamOS Stable and Beta can ship different SteamVR
 versions. The separate Steam client channel only controls the Steam client.
+Stearlight offers only bundles approved in the APK's SteamOS update catalog.
+A channel with no approved upgrade reports that the system is up to date.
 When the OS update is ready, quit Stearlight from the Quest menu and reopen it
 to activate the new SteamVR runtime.
 

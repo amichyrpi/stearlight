@@ -260,7 +260,7 @@ def stage_update_helpers(overlay, downloads):
         shutil.copy2(overlay / "usr/bin" / name, tools / name)
         # Only our loader boundary should run these glibc tools.
         (overlay / "usr/bin" / name).unlink()
-    for name in ("steam-os-update.py", "prepare-os-runtime.py", "activate-os-update.py", "optimize-streaming-shaders.py",
+    for name in ("steam-os-update.py", "steam_os_update_catalog.py", "prepare-os-runtime.py", "activate-os-update.py", "optimize-streaming-shaders.py",
                  "steamdeck-images.pem", "steamos-dev-images.pem",
                  "systemui-overlay-bridge.js", "roomview-bridge.js"):
         shutil.copy2(REPO / "packages/quest-runtime/linux" / name, quest / name)
