@@ -314,6 +314,7 @@ def stage(item, channel='stable'):
     subprocess.run(['/usr/bin/python3', str(QUEST / 'prepare-os-runtime.py'), str(runtime)], env=environment, check=True)
     for script in ('prepare-vrclient.sh', 'prepare-frame-controls.sh'):
         subprocess.run(['/bin/sh', str(QUEST / script)], env=environment, check=True)
+    subprocess.run(['/usr/bin/python3', str(QUEST / 'optimize-streaming-shaders.py'), str(runtime)], check=True)
     pending = Path('/opt/steamvr.next')
     if pending.exists():
         shutil.rmtree(pending)
