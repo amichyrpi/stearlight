@@ -61,6 +61,7 @@ def verify(apk):
             'opt/frame-gamescope/bin/mangoapp',
             'opt/quest/libquest_mango_sensors.so',
             'opt/quest/start-session.sh', 'opt/quest/runtime-monitor', 'opt/quest/libquest_vulkan.so',
+            'opt/quest/headset-benchmark-probe',
             'opt/quest/libquest_socket.so', 'opt/quest/libquest_video.so', 'opt/quest/libquest_streaming_drm.so',
             'opt/quest/libquest_gamepad_aarch64.so', 'opt/quest/libquest_gamepad_x86_64.so',
             'opt/quest/libquest_audio_identity.so',

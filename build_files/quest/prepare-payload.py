@@ -483,6 +483,10 @@ def main():
         "-l:libdbus-1.so.3", "-l:libX11.so.6", "-Wl,--allow-shlib-undefined",
         "-Wl,-rpath,/opt/steamvr/bin/linuxarm64", "-o", quest / "runtime-monitor")
     (quest / "bluetooth-bridge").unlink(missing_ok=True)
+    run("aarch64-linux-gnu-g++", "-O2", "-std=c++17",
+        f"-I{REPO / 'packages/openvr/headers'}", linux / "headset-benchmark-probe.cpp",
+        f"-L{root / 'opt/steamvr/bin/linuxarm64'}", "-lopenvr_api",
+        "-Wl,-rpath,/opt/steamvr/bin/linuxarm64", "-o", quest / "headset-benchmark-probe")
     (driver / "driver.vrdrivermanifest").write_text(json.dumps(
         {"alwaysActivate": True, "name": "stearlight-quest", "directory": "", "resourceOnly": False}))
     shutil.copy2(root / "opt/steamvr/drivers/stearlight-fake/resources/frame_hmd_additional.vrsettings",

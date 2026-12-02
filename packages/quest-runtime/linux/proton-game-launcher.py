@@ -361,6 +361,7 @@ def launch_flat_panel(entry, arguments, environment, appid):
     env["STEARLIGHT_PROTON_GAMESCOPE"] = "1"
     env["STEARLIGHT_PROTON_DIRECT"] = "1"
     env["XKB_CONFIG_ROOT"] = "/opt/frame-gamescope/share/X11/xkb"
+    env["WLR_XWAYLAND"] = "/opt/quest/desktop-xwayland.sh"
     env["PATH"] = "/opt/quest:" + env["PATH"]
     env.pop("LD_PRELOAD", None)
     env.pop("LD_LIBRARY_PATH", None)
@@ -369,7 +370,7 @@ def launch_flat_panel(entry, arguments, environment, appid):
     profile = env.get("STEARLIGHT_QUEST_GAME_PROFILE", "1") != "0"
     width, height = (960, 540) if profile else (1280, 720)
     rate = "30" if profile and appid == "753640" else "60"
-    command = [loader, "--preload", "/usr/lib/aarch64-linux-gnu/libpipewire-0.3.so.0",
+    command = [loader, "--preload", "/opt/quest/libquest_socket.so:/usr/lib/aarch64-linux-gnu/libpipewire-0.3.so.0",
                "--library-path", "/opt/frame-gamescope/lib:/usr/lib/aarch64-linux-gnu",
                "/opt/frame-gamescope/bin/gamescope", "--backend", "openvr", "--expose-wayland",
                "--xwayland-count", "1", "-w", str(width), "-h", str(height), "-W", str(width), "-H", str(height), "-r", rate,

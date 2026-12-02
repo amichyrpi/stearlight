@@ -437,6 +437,13 @@ with open(sys.argv[2], "w") as log:
             self.assertEqual(actual["VK_DRIVER_FILES"], "/opt/quest/turnip_icd.json")
             self.assertNotIn("VK_INSTANCE_LAYERS", actual)
 
+    def test_flat_game_panel_uses_quest_xwayland_and_socket_adapter(self):
+        with patch.object(launcher.os, "setsid"), patch.object(launcher.os, "execve") as execute:
+            launcher.launch_flat_panel(Path("/game.exe"), [], {"PATH": "/usr/bin"}, "2530470")
+        _, arguments, environment = execute.call_args.args
+        self.assertEqual(environment["WLR_XWAYLAND"], "/opt/quest/desktop-xwayland.sh")
+        self.assertIn("/opt/quest/libquest_socket.so", arguments[arguments.index("--preload") + 1].split(":"))
+
     def test_vtol_defaults_preserve_later_user_choices_and_rpc_services(self):
         with tempfile.TemporaryDirectory() as folder:
             compat = Path(folder)

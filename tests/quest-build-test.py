@@ -46,6 +46,7 @@ class QuestBuildTest(unittest.TestCase):
     def apk(self, omit=None, corrupt=False):
         overlay = io.BytesIO()
         names = ('opt/quest/start-session.sh opt/quest/runtime-monitor opt/quest/libquest_vulkan.so '
+                 'opt/quest/headset-benchmark-probe '
                  'opt/quest/desktop-app-session.sh opt/quest/desktop-icons/desktop.png '
                  'opt/quest/libquest_socket.so opt/quest/libquest_video.so opt/quest/libquest_streaming_drm.so '
                  'opt/quest/libquest_gamepad_aarch64.so opt/quest/libquest_gamepad_x86_64.so '

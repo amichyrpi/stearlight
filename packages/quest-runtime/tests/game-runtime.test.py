@@ -185,7 +185,10 @@ class GameRuntimeTest(unittest.TestCase):
             self.assertEqual(arguments[arguments.index("--virtual-connector-strategy") + 1], "SingleApplication")
             self.assertEqual(arguments[arguments.index("-w") + 1], "960")
             self.assertEqual(arguments[arguments.index("-h") + 1], "540")
-            self.assertIn("/usr/lib/aarch64-linux-gnu/libpipewire-0.3.so.0", arguments)
+            self.assertEqual(arguments[arguments.index("--preload") + 1].split(":"), [
+                "/opt/quest/libquest_socket.so", "/usr/lib/aarch64-linux-gnu/libpipewire-0.3.so.0",
+            ])
+            self.assertEqual(environment["WLR_XWAYLAND"], "/opt/quest/desktop-xwayland.sh")
             self.assertEqual(arguments[-4:], [str(tool), "run", "/games/Game", "two words"])
             self.assertEqual(environment["STEARLIGHT_FEX_GAMESCOPE"], "1")
             self.assertNotIn("LD_PRELOAD", environment)
