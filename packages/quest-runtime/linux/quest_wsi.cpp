@@ -32,6 +32,7 @@
 #include "quest_bridge.h"
 #include "display-pulse.h"
 #include "render_view_tracker.h"
+#include "standing_origin.h"
 #include "video_image_layout.h"
 
 namespace {
@@ -113,9 +114,28 @@ struct Swapchain {
   return VK_SUCCESS;
  }
  const QuestTracking* tracking=nullptr;QuestGpuPresent inputPoses[QUEST_GPU_BUFFERS]{};
- bool reportedRenderViews=false;
+ const quest::StandingOriginState* standingOrigin=nullptr;
+ quest::StandingOrigin stageOrigin;
+ uint64_t nextOriginMap=0;
+ uint32_t originSequence=0;
+ bool reportedRenderViews=false,reportedRecenter=false;
  std::chrono::steady_clock::time_point acquired[QUEST_GPU_BUFFERS]{},reportSince=std::chrono::steady_clock::now();
  double cpuMs=0,gpuMs=0,displayMs=0;uint32_t reportFrames=0;
+ void updateStandingOrigin(){
+  if(!standingOrigin){
+   auto now=quest_share_now();if(now<nextOriginMap)return;
+   nextOriginMap=now+100000000;
+   standingOrigin=quest::mapStandingOrigin(false);
+   if(!standingOrigin)return;
+  }
+  auto sequence=__atomic_load_n(&standingOrigin->sequence,__ATOMIC_ACQUIRE);
+  if((sequence&1)||sequence==originSequence)return;
+  auto sample=standingOrigin->transform;
+  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  if(sequence==__atomic_load_n(&standingOrigin->sequence,__ATOMIC_ACQUIRE)){
+   stageOrigin=sample;originSequence=sequence;
+  }
+ }
  void sampleInputPose(uint32_t slot){
   inputPoses[slot]={};
   if(!tracking){
@@ -235,7 +255,7 @@ struct Swapchain {
   if(!mirrorReport)mirrorReport=now;
   if(now-mirrorReport>=5000000000ull){fprintf(stderr,"Quest sharing mirror: %.2f ms/capture, %.1f fps\n",mirrorCopyNs/1e6/mirrorCaptures,mirrorCaptures*1e9/(now-mirrorReport));mirrorReport=now;mirrorCopyNs=0;mirrorCaptures=0;}
  }
- ~Swapchain(){if(mirror)munmap(mirror,sizeof(*mirror));if(tracking)munmap(const_cast<QuestTracking*>(tracking),sizeof(QuestTracking));if(releaseFence)D(vkDestroyFence)(device,releaseFence,nullptr);if(pool)D(vkDestroyCommandPool)(device,pool,nullptr);if(socket>=0)close(socket);for(int i=0;i<QUEST_GPU_BUFFERS;i++){if(mirrorPixels[i])D(vkUnmapMemory)(device,memory[i]);if(images[i])D(vkDestroyImage)(device,images[i],nullptr);if(memory[i])D(vkFreeMemory)(device,memory[i],nullptr);}}
+ ~Swapchain(){if(mirror)munmap(mirror,sizeof(*mirror));if(tracking)munmap(const_cast<QuestTracking*>(tracking),sizeof(QuestTracking));if(standingOrigin)munmap(const_cast<quest::StandingOriginState*>(standingOrigin),sizeof(*standingOrigin));if(releaseFence)D(vkDestroyFence)(device,releaseFence,nullptr);if(pool)D(vkDestroyCommandPool)(device,pool,nullptr);if(socket>=0)close(socket);for(int i=0;i<QUEST_GPU_BUFFERS;i++){if(mirrorPixels[i])D(vkUnmapMemory)(device,memory[i]);if(images[i])D(vkDestroyImage)(device,images[i],nullptr);if(memory[i])D(vkFreeMemory)(device,memory[i],nullptr);}}
  VkResult initializeCapture(VkDevice value,const VkSwapchainCreateInfoKHR* info){
   device=value;queueFamily=activeQueueFamily;imageFormat=info->imageFormat;offscreen=true;
   VkPhysicalDeviceMemoryProperties properties{};I(vkGetPhysicalDeviceMemoryProperties)(activePhysical,&properties);
@@ -372,8 +392,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPresentIn
    swap->publishMirror(slot,mirrorCopied);
    swap->released[slot]=true;QuestGpuPresent present=swap->inputPoses[slot];
    if(cameraViews.complete()){
-    memcpy(present.views,cameraViews.views,sizeof(present.views));if(!present.pose_sequence)present.pose_sequence=1;
-    if(!swap->reportedRenderViews){fprintf(stderr,"QUEST_RENDERED_VIEWS_READY: presentation uses Frame's submitted eye cameras\n");swap->reportedRenderViews=true;}
+    swap->updateStandingOrigin();
+    auto space=quest::inStage(swap->stageOrigin,cameraViews.views,present);
+    if(space!=quest::StageViews::Fallback&&!swap->reportedRenderViews){
+     fprintf(stderr,"QUEST_RENDERED_VIEWS_READY: presentation uses Frame's submitted eye cameras\n");
+     swap->reportedRenderViews=true;
+    }
+    if(space==quest::StageViews::Converted&&swap->originSequence&&!swap->reportedRecenter){
+     fprintf(stderr,"QUEST_STANDING_VIEWS_ALIGNED: converted Frame eye poses to the Quest stage\n");
+     swap->reportedRecenter=true;
+    }
    }
    present.magic=QUEST_GPU_MAGIC;present.slot=slot;present.frame_id=++swap->frame;
    present.vk_format=static_cast<uint32_t>(swap->imageFormat);

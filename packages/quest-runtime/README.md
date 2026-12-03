@@ -170,9 +170,11 @@ The adapter checks the matching UI code and preserves unknown runtime versions.
 The Quest 2 and Touch Plus render models use Valve's `openxr_grip` component transform to
 convert tracked grip poses to the model origin for both hands.
 The driver supplies floor and seated origins from OpenXR's STAGE space,
-including its reported play-area rectangle. SteamVR's recenter action can
-update the seated origin; Horizon keeps its Guardian boundaries. Without this
-calibration, seated games such as VTOL VR receive invalid headset poses.
+including its reported play-area rectangle. SteamVR's recenter action updates
+its seated and standing origins. Stearlight converts rendered eye poses back
+to the Quest's tracking space for presentation. Horizon owns the Guardian
+boundary. Without this calibration, seated games such as VTOL VR receive
+invalid headset poses.
 VTOL VR has passed a local launch from Steam with the full standalone APK:
 its room tracks in the world, both controllers appear, and both triggers select
 menu buttons. Flight gameplay and sustained performance remain unverified.

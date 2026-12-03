@@ -475,7 +475,7 @@ def main():
     run("aarch64-linux-gnu-gcc", "-O2", linux / "compositor-launcher.c", "-o", quest / "vrcompositor-launcher")
     dbus_flags = subprocess.check_output(["pkg-config", "--cflags", "dbus-1"], text=True).split()
     run("aarch64-linux-gnu-g++", "-O2", "-std=c++17", "-pthread", "-DQUEST_SERVICES_EMBEDDED", *dbus_flags,
-        f"-I{REPO / 'packages/openvr/headers'}", linux / "runtime-monitor.cpp",
+        f"-I{includes}", f"-I{REPO / 'packages/openvr/headers'}", linux / "runtime-monitor.cpp",
         linux / "bluetooth-bridge.cpp", f"-L{root / 'opt/steamvr/bin/linuxarm64'}", "-lopenvr_api",
         f"-L{root / 'usr/lib/aarch64-linux-gnu'}",
         f"-Wl,-rpath-link,{root / 'usr/lib/aarch64-linux-gnu'}",
