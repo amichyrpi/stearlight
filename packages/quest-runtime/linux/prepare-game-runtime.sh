@@ -2,6 +2,11 @@
 set -eu
 root=${STEARLIGHT_STEAM_ROOT:-/opt/steam}
 quest=${STEARLIGHT_QUEST_ROOT:-/opt/quest}
+vtol="$root/steamapps/common/VTOL VR"
+if [ "${STEARLIGHT_QUEST_GAME_PROFILE:-1}" != 0 ] &&
+   [ -f "$vtol/VTOLVR.exe" ] && [ ! -e "$vtol/vrpreferences.json" ];then
+ /usr/bin/python3 "$quest/proton-game-launcher.py" --prepare-vtol "$vtol"
+fi
 if [ -f "$quest/prepare-fex.py" ];then
  /usr/bin/python3 "$quest/prepare-fex.py"
 fi

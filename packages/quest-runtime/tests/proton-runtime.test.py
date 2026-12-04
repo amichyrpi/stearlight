@@ -364,6 +364,9 @@ with open(sys.argv[2], "w") as log:
                     self.assertIn("winebus.sys=d", overrides)
                     self.assertNotIn("STEARLIGHT_WINE_GAMEPAD", actual)
                     self.assertEqual(actual["SDL_GAMECONTROLLER_IGNORE_DEVICES"], environment["SDL_GAMECONTROLLER_IGNORE_DEVICES"])
+                    self.assertIn("dxgi.maxDeviceMemory = 768", actual["DXVK_CONFIG"])
+                    self.assertTrue(actual["DXVK_CONFIG"].endswith(environment["DXVK_CONFIG"]))
+                    self.assertEqual(execute.call_args.args[1][-2:], ["-job-worker-count", "3"])
 
     def test_migrated_proot_alias_retargets_current_canonical_file(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -460,6 +463,20 @@ with open(sys.argv[2], "w") as log:
             settings.write_text("user choices")
             launcher.prepare_vtol_prefix(compat)
             self.assertEqual(settings.read_text(), "user choices")
+
+    def test_vtol_preferences_preserve_an_existing_game_profile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            settings = game / "vrpreferences.json"
+            launcher.prepare_vtol_preferences(game)
+            self.assertFalse(settings.exists())
+            (game / "VTOLVR.exe").touch()
+            launcher.prepare_vtol_preferences(game)
+            self.assertEqual(json.loads(settings.read_text())["stearlight_quest"],
+                             {"preferResolution": 896, "preferHalfFramerate": True})
+            settings.write_text('{"steam_frame":{"preferResolution":1024}}')
+            launcher.prepare_vtol_preferences(game)
+            self.assertEqual(json.loads(settings.read_text())["steam_frame"], {"preferResolution": 1024})
 
     def test_vtol_maps_real_quest_inputs_without_replacing_vendor_bindings(self):
         with tempfile.TemporaryDirectory() as folder:

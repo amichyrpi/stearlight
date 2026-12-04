@@ -85,23 +85,45 @@ def prepare_platform(platform):
     return files
 
 
+def prepare_vtol_preferences(game):
+    # SteamVR reads these as defaults. Settings chosen per application still win.
+    path = game / "vrpreferences.json"
+    if not (game / "VTOLVR.exe").is_file() or path.exists():
+        return
+    try:
+        headset = Path("/run/stearlight/quest/headset-profile").read_text().split()
+    except OSError:
+        headset = []
+    width = 1280 if headset in (["1", "quest3"], ["1", "quest3s"]) else 896
+    data = {"stearlight_quest": {"preferResolution": width, "preferHalfFramerate": True}}
+    try:
+        with path.open("x") as output:
+            output.write(json.dumps(data) + "\n")
+    except FileExistsError:
+        pass
+    except OSError as error:
+        print(f"Stearlight: could not write VTOL video preferences: {error}", file=sys.stderr)
+
+
 def prepare_vtol_textures(game):
-    # Unity 2020's textureQuality setting omits the two largest mips at load time.
+    # Unity 2020's textureQuality omits the largest mips at load time.
     # This changes graphics configuration, not game code or stereo geometry.
     asset = game / "VTOLVR_Data/globalgamemanagers"
     original = "141f912ee5e463e962fe81e96009d93b41d3bbead220e4249b814f8644253709"
-    previous = "a8eef375dff3597024700f89a56cec91ed916c31e2cdfbcf4a12db711083e3e3"
-    adjusted = "437b512ae393213790f787961ae2d827e40da6934ef891aa6798f37534ef41a8"
+    previous = {"a8eef375dff3597024700f89a56cec91ed916c31e2cdfbcf4a12db711083e3e3",
+                "437b512ae393213790f787961ae2d827e40da6934ef891aa6798f37534ef41a8"}
+    adjusted = "5004b102940777c1bb383f992dda9ca69b39f6bfb4b93eb2c085b5f0c0e30d75"
     data = asset.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest == adjusted:
         return
-    if digest not in (original, previous):
-        raise ValueError("VTOL graphics profile does not match this game build")
+    if digest != original and digest not in previous:
+        print("Stearlight: unrecognized VTOL graphics asset; using the game's own settings", file=sys.stderr)
+        return
     backup = asset.with_name(asset.name + ".quest-original")
     if digest == original and not backup.exists():
         backup.write_bytes(data)
-    updated = data[:259448] + b"\x02\x00\x00\x00" + data[259452:]
+    updated = data[:259448] + b"\x03\x00\x00\x00" + data[259452:]
     if hashlib.sha256(updated).hexdigest() != adjusted:
         raise ValueError("VTOL graphics profile verification failed")
     temporary = asset.with_name(asset.name + ".quest-next")
@@ -474,6 +496,9 @@ def exec_proton(arguments, environment, compat, direct=False):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--prepare-vtol":
+        prepare_vtol_preferences(Path(sys.argv[2]))
+        return
     entry = Path(sys.argv[1])
     args = sys.argv[2:]
     if "--" not in args:
@@ -555,10 +580,19 @@ def main():
         env["WINEDLLOVERRIDES"] = overrides + ";" + env.get("WINEDLLOVERRIDES", "")
     if appid == "667970" and env.get("STEARLIGHT_QUEST_GAME_PROFILE", "1") != "0":
         game = Path(env["STEAM_COMPAT_INSTALL_PATH"])
+        prepare_vtol_preferences(game)
         prepare_vtol_bindings(game)
         prepare_vtol_textures(game)
         prepare_vtol_prefix(Path(env["STEAM_COMPAT_DATA_PATH"]))
         release_streaming_audio()
+        env.setdefault("MALLOC_ARENA_MAX", "2")
+        # Map loading competes with the Quest compositor for unified memory.
+        # Bound compilation work and release unused pipeline libraries during
+        # scene changes. DXGI reports the smaller budgets to the game.
+        defaults = ("dxvk.numCompilerThreads = 2; dxvk.trackPipelineLifetime = True; "
+                    "dxgi.maxDeviceMemory = 768; dxgi.maxSharedMemory = 768")
+        env["DXVK_CONFIG"] = defaults + "; " + env.get("DXVK_CONFIG", "")
+        args += ["-job-worker-count", "3"]
         overrides = "winebus.sys=d;wineusb.sys=d;winebth.sys=d;winemenubuilder.exe=d;tabtip.exe=d;UnityCrashHandler64.exe=d"
         env["WINEDLLOVERRIDES"] = overrides + ";" + env.get("WINEDLLOVERRIDES", "")
     if appid in flat_unity:
