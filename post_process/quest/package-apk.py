@@ -86,12 +86,19 @@ def verify(apk):
             'opt/stearlight-desktop/usr/bin/plasmashell', 'opt/stearlight-desktop/usr/bin/dolphin',
             'opt/stearlight-desktop/usr/bin/konsole', 'opt/stearlight-browser/usr/lib/chromium/chromium',
         }
+        recenter_components = {
+            'opt/quest/start-session.sh', 'opt/quest/runtime-monitor', 'opt/quest/libquest_vulkan.so',
+        }
         with archive.open('assets/quest-overlay.bin') as source, tarfile.open(fileobj=source, mode='r|gz') as overlay:
             for member in overlay:
                 name = member.name.removeprefix('./')
                 if name in required:
                     if not member.isfile() or not member.size:
                         raise ValueError('Empty or invalid runtime component: ' + name)
+                    if name in recenter_components:
+                        with overlay.extractfile(member) as component:
+                            if b'/run/stearlight/quest/standing-origin' not in component.read():
+                                raise ValueError('Quest runtime component lacks playspace recenter support: ' + name)
                     required.remove(name)
         if required:
             raise ValueError('Incomplete Quest runtime: ' + ', '.join(sorted(required)))
