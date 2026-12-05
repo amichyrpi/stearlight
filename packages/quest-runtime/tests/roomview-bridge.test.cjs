@@ -72,3 +72,28 @@ test('room view retains native floor preferences across toggles', () => {
     assert.deepEqual(ConstructStore, { m_bShowFloor: true, m_bShowFloorFar: false });
   }
 });
+
+test('streamed room view follows the native VRLink chroma-key session', () => {
+  const key = '/vrlink/steamvr/chromakey_passthrough_client_pid';
+  const writes = [];
+  let changed;
+  const VRHTML = {
+    VRSettings: { Set: (...args) => writes.push(args) },
+    VRPathProperties: {
+      GetInt32PathProperty(path) { assert.equal(path, key); return 42; },
+      RegisterForInt32PathPropertyChangedEvents(path, callback) {
+        assert.equal(path, key);
+        changed = callback;
+      },
+    },
+    RegisterForRoomViewChangedEvents() {},
+  };
+  runInNewContext(source, { VRHTML, console });
+  changed(0);
+  changed(77);
+  assert.deepEqual(writes, [
+    ['stearlight_quest', 'streamed_chroma_key', true],
+    ['stearlight_quest', 'streamed_chroma_key', false],
+    ['stearlight_quest', 'streamed_chroma_key', true],
+  ]);
+});

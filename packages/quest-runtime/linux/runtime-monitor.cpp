@@ -235,8 +235,11 @@ int main(int argc, char** argv) {
     bool passthroughRequested = false;
     bool passthroughApplied = false;
     const char* passthrough = "/run/stearlight/quest/passthrough.enabled";
+    const char* streamRoomView = "/run/stearlight/quest/passthrough.stream-keyed";
     unlink(passthrough);
+    unlink(streamRoomView);
     auto* settings = vr::VRSettings();
+    settings->SetBool("stearlight_quest", "streamed_chroma_key", false);
     settings->SetBool("stearlight_quest", "passthrough_enabled", false);
     if (access("/run/stearlight/quest/passthrough.supported", F_OK) == 0) {
         settings->SetBool("camera", "enableCamera", true);
@@ -301,6 +304,13 @@ int main(int argc, char** argv) {
             cameraPollAt = now + std::chrono::seconds(1);
             standingOrigin.update(system);
             vr::EVRSettingsError settingError;
+            bool keyed = settings->GetBool("stearlight_quest", "streamed_chroma_key", &settingError);
+            if (keyed && settingError == vr::VRSettingsError_None) {
+                if (access(streamRoomView, F_OK) != 0)
+                    if (FILE* marker = std::fopen(streamRoomView, "w")) std::fclose(marker);
+            } else {
+                unlink(streamRoomView);
+            }
             auto cameraValue=[&](const char* name,float fallback){vr::EVRSettingsError error;float value=settings->GetFloat("camera",name,&error);return error==vr::VRSettingsError_None?value:fallback;};
             auto cameraInteger=[&](const char* name,int fallback){vr::EVRSettingsError error;int value=settings->GetInt32("camera",name,&error);return error==vr::VRSettingsError_None?value:fallback;};
             std::ostringstream cameraStyle;
@@ -454,6 +464,7 @@ int main(int argc, char** argv) {
     standableWindow.close();
     vr::VR_Shutdown();
     unlink(passthrough);
+    unlink(streamRoomView);
     unlink(bootstrapperReady);
     unlink(ready);
     return failed ? 1 : 0;

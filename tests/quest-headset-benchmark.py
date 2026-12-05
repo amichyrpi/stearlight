@@ -3,10 +3,12 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import re
 import shlex
 import statistics
+import struct
 import subprocess
 import time
 
@@ -15,15 +17,67 @@ STATE = "files/state/"
 STEAM = "/opt/steam/steamrtarm64/steam"
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL = {
-    "dashboard_controls": "Docks, lasers, window controls and haptic feedback",
-    "hand_and_gamepad_input": "Hand gestures, tracker mode and paired controller input",
-    "audio_and_microphone": "Audibility, audio sync and microphone recording",
-    "wireless": "Wi-Fi changes and Bluetooth pairing",
-    "desktop_apps": "Plasma, Dolphin, Discover, Chromium, Konsole, VLC, SSH and Remote Desktop",
+    "dashboard_controls": "Docks, lasers, window controls, transitions, stray textures and haptic feel",
+    "hand_and_gamepad_input": "Hand gestures, tracker mode, physical pose alignment and paired controller input",
+    "audio_and_microphone": "Long playback, audibility, audio sync and microphone capture",
+    "wireless": "Wi-Fi changes, Bluetooth pairing and input from a paired device",
+    "desktop_apps": "Visible windows, laser input, Dolphin, Discover, Chromium, Konsole and VLC",
+    "desktop_remote_access": "SSH and Remote Desktop login with the user's existing credentials",
+    "performance_ui": "Open Quick Access, change Advanced View, and inspect the timing graph in stereo",
+    "steam_sign_in": "Fresh-profile password, QR and nearby sign-in, plus the VR keyboard",
     "pc_streaming_and_sharing": "Host connection, stereo, sound, passthrough and motion comfort",
     "passthrough_picture": "Room visibility, tint and theater floor",
     "os_update_install": "Full download, installation and restart",
 }
+
+DESKTOP_SESSION = r"""
+import json
+from pathlib import Path
+import re
+import subprocess
+state = Path('/home/stearlight/.local/state/stearlight-desktop')
+log = (state / 'desktop.log').read_text(errors='replace')
+display = re.search(r'Starting Xwayland on :(\d+)', log)
+runtime = Path('/tmp/stearlight-runtime/stearlight-plasma')
+def name(p):
+    try:
+        return (p / 'comm').read_text().strip()
+    except OSError:
+        return ''
+plasma = any(name(p) == 'plasmashell' for p in Path('/proc').iterdir() if p.name.isdigit())
+if plasma:
+    plasma = subprocess.run(['/bin/sh', '-c', '. /run/stearlight/quest/desktop-shell.env && '
+        'exec /usr/bin/dbus-send --session --print-reply --reply-timeout=2000 '
+        '--dest=org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer.Ping'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4).returncode == 0
+print(json.dumps({
+    'wrapper': "Using Xwayland binary '/opt/quest/desktop-xwayland.sh'" in log,
+    'xwayland': bool(display and Path('/tmp/.X11-unix/X' + display[1]).is_socket()),
+    'wayland': (runtime / 'wayland-0').is_socket(),
+    'plasma': plasma,
+    'crash': any(text in log for text in ('Xwayland startup failed', 'Caught signal 11')),
+}))
+"""
+
+UI_BRIDGES = r"""
+import json
+from pathlib import Path
+import re
+ui = Path('/opt/steam/steamui')
+entry = ui / 'library.js'
+files = [ui / 'sp.js', entry]
+if entry.is_file():
+    files.extend(ui / name for name in re.findall(
+        r'import\(`\./(chunk~[a-f0-9]+\.js)\?contenthash=[\w-]+`\)', entry.read_text()))
+bundles = [path.read_text() for path in dict.fromkeys(files) if path.is_file()]
+print(json.dumps({
+    'tab': any('#QuickAccess_Tab_Perf_Title' in data and re.search(
+        r'\.IN_GAMESCOPE\|\|[^;]{1,60}\.ON_FRAME\)', data) for data in bundles),
+    'bridge': any('/* STEARLIGHT_DESKTOP_BEGIN */' in data
+        and ('globalThis.__stearlightFramePerf?.(' in data or path.name == 'sp.js')
+        for path, data in zip((p for p in dict.fromkeys(files) if p.is_file()), bundles)),
+}))
+"""
 
 # Require the game's path as the executable or interpreter target. Gamescope
 # and Steam's reaper include that path in their arguments before it starts.
@@ -91,6 +145,30 @@ class Quest:
             raise RuntimeError(f"OpenVR probe returned {call.returncode}")
         return call.stdout.splitlines()
 
+    def guest_json(self, *args):
+        response = self.guest("/usr/bin/python3", *args)
+        if response.returncode:
+            lines = (response.stderr or response.stdout).strip().splitlines()
+            raise RuntimeError(lines[-1][:300] if lines else f"Guest check exited {response.returncode}")
+        return json.loads(response.stdout)
+
+    def desktop(self, operation, **args):
+        return self.guest_json(
+            "-c", "import json,runpy,sys; client=runpy.run_path('/opt/quest/desktop-manager.py')['client']; "
+            "print(json.dumps(client(sys.argv[1], **json.loads(sys.argv[2]))))",
+            operation, json.dumps(args))
+
+    def origin(self):
+        response = subprocess.run(
+            [*self.adb, "exec-out", "run-as", PACKAGE, "cat", STATE + "standing-origin"],
+            capture_output=True, timeout=15)
+        if response.returncode or len(response.stdout) != struct.calcsize("<I16f"):
+            return None
+        sequence, *transform = struct.unpack("<I16f", response.stdout)
+        if not sequence or sequence % 2 or not all(map(math.isfinite, transform)):
+            return None
+        return sequence
+
     def read(self, filename):
         return self.shell("cat", filename).stdout.strip()
 
@@ -126,6 +204,120 @@ def wait_for(check, seconds, interval=1):
     return None
 
 
+def run_check(report, name, check):
+    try:
+        report[name] = check()
+    except (RuntimeError, ValueError, OSError, StopIteration, KeyError, subprocess.SubprocessError) as error:
+        report[name] = result("fail", str(error))
+
+
+def check_controller_poses(quest):
+    tracking = next(line for line in quest.probe("snapshot") if line.startswith("tracking "))
+    _, controllers, trackers = map(int, tracking.split()[1:])
+    return result("pass" if controllers == 2 else "blocked",
+                  "Valid OpenVR controller poses at capture time", controllers=controllers, trackers=trackers)
+
+
+def check_playspace(quest, wait_seconds):
+    baseline = quest.origin()
+    if not baseline:
+        return result("fail", "The running renderer has no valid standing origin")
+    log_path = "files/tmp/quest-runtime-monitor.log"
+    if not wait_seconds:
+        trace = f"QUEST_STANDING_VIEWS_ALIGNED: sequence {baseline}"
+        if quest.shell("grep", "-Fxq", trace, log_path).returncode == 0:
+            return result("pass", "Current standing origin was applied to rendered eyes",
+                          origin_sequence=baseline)
+        return result("blocked", "Origin is valid. Rerun with --recenter-wait and press Playspace during the check",
+                      origin_sequence=baseline)
+    print("Press the Playspace cube in the headset after looking a different direction.", flush=True)
+    changed = wait_for(lambda: (seq if (seq := quest.origin()) and seq != baseline else None), wait_seconds)
+    if not changed:
+        return result("blocked", "No standing reset observed", origin_sequence=baseline)
+    trace = f"QUEST_STANDING_VIEWS_ALIGNED: sequence {changed}"
+    aligned = wait_for(lambda: quest.shell("grep", "-Fxq", trace, log_path).returncode == 0, 6)
+    return result("pass" if aligned else "fail", "Standing reset and renderer conversion",
+                  previous_sequence=baseline, origin_sequence=changed)
+
+
+def check_performance(quest):
+    bridges = quest.guest_json("-c", UI_BRIDGES)
+    if not all(bridges.values()):
+        return result("fail", "Steam's active UI has no Performance gate or settings bridge", **bridges)
+    before = quest.desktop("status")["frame"]
+    requested = {"advanced": not before["advanced"], "overlay": (before["overlay"] + 1) % 5,
+                 "filter": before["filter"] % 3 + 1, "scaler": before["scaler"] % 5 + 1}
+    try:
+        quest.desktop("frame-settings", **requested)
+        changed = quest.desktop("status")["frame"]
+    finally:
+        quest.desktop("frame-settings", **{key: before[key] for key in requested})
+    restored = quest.desktop("status")["frame"]
+    ok = all(changed[key] == value and restored[key] == before[key] for key, value in requested.items())
+    return result("pass" if ok else "fail", "Native Performance bridge and settings round trip", **bridges)
+
+
+def check_foveation(quest):
+    profile = wait_for(lambda: (status if (status := quest.read(STATE + "foveation.status")).startswith("angular ") else None), 8)
+    if not profile:
+        return result("fail", "The current OpenXR presentation did not activate its angular profile")
+    density, degrees, pixels, protected = map(int, profile.split()[1:])
+    graph = quest.guest_json(
+        "-c", "import json; d=json.load(open('/opt/steam/config/steamvr.vrsettings')); "
+        "print(json.dumps(any(isinstance(s,dict) and s.get('perfGraphInHMD') is True for s in d.values())))")
+    valid = (density, degrees, pixels) == (26, 43, 1152) and (not graph or protected)
+    return result("pass" if valid else "fail", "OpenXR angular profile and timing graph",
+                  pixels_per_degree=density, degrees=degrees, focus_pixels=pixels,
+                  timing_graph_enabled=graph, timing_graph_protected=bool(protected))
+
+
+def check_stream(quest, seconds):
+    pid = quest.adb_call("shell", "pidof", PACKAGE).stdout.split()
+    if not pid:
+        return result("blocked", "Stearlight is closed")
+
+    def frames():
+        log = quest.adb_call("logcat", "-d", "--pid=" + pid[0], "-s", "StearlightVideo").stdout
+        samples = re.findall(r"Streaming decoded frames=(\d+) (\d+)x(\d+)", log)
+        return tuple(map(int, samples[-1])) if samples else (0, 0, 0)
+
+    before = frames()[0]
+    latest = wait_for(lambda: (sample if (sample := frames())[0] >= before + 300 else None), seconds, 2)
+    if not latest:
+        return result("fail", "The active PCVR connection did not produce fresh decoder samples")
+    if quest.adb_call("shell", "pidof", "vrlink").returncode:
+        return result("fail", "PCVR disconnected while producing frames")
+    return result("pass", "Live PCVR connection is delivering fresh decoded frames",
+                  frames_observed=latest[0] - before, width=latest[1], height=latest[2])
+
+
+def check_stream_passthrough(quest, linked_screen):
+    status = STATE + "passthrough.status"
+    prior = quest.read(status)
+    if prior not in ("active", "inactive"):
+        return result("blocked", "Passthrough is unavailable")
+    try:
+        quest.probe("passthrough", "on")
+        active = wait_for(lambda: quest.read(status) == "active", 8)
+        keyed = quest.exists(STATE + "passthrough.stream-keyed")
+        trace = "QUEST_ROOMVIEW_STREAM_SCENE_KEYED" if keyed else "QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN"
+        composed = wait_for(lambda: quest.shell("grep", "-Fxq", trace,
+                                                "files/tmp/quest-runtime-monitor.log").returncode == 0, 8)
+    finally:
+        quest.probe("passthrough", "on" if prior == "active" else "off")
+    restored = wait_for(lambda: quest.read(status) == prior, 8)
+    valid = active and composed and restored and (keyed or not linked_screen)
+    return result("pass" if valid else "fail", "PCVR room-view compositor and camera state",
+                  camera_active=bool(active), composed=bool(composed), state_restored=bool(restored),
+                  keyed_stream=keyed)
+
+
+def check_audio_server(quest):
+    audio = quest.guest("/usr/bin/env", "PULSE_SERVER=unix:/tmp/stearlight-runtime/pulse/native",
+                        "/usr/bin/pactl", "info")
+    return result("pass" if audio.returncode == 0 else "fail", "PulseAudio accepts a live client connection")
+
+
 def check_features(quest, report):
     for label, name, kind in (
         ("dashboard_ready", "dashboard.ready", "-f"),
@@ -150,6 +342,10 @@ def check_features(quest, report):
     bluetooth = device.get("bluetooth_available") and device.get("bluetooth_permission")
     report["bluetooth_state"] = result("pass" if bluetooth else "blocked", "Adapter and Android permission",
                                        enabled=device.get("bluetooth_enabled"))
+    usb = json.loads(quest.read(STATE + "usb-network.json") or "{}")
+    report["usb_network"] = result(
+        "pass" if usb.get("available") else "blocked", "Android USB network interface",
+        interface=usb.get("interface"), link_status=usb.get("status"))
     update = quest.guest("/usr/bin/steamos-update", "check")
     report["os_update_check"] = result("pass" if update.returncode in (0, 7, 8) else "fail",
                                        "Check only", exit_code=update.returncode, build=update.stdout.strip())
@@ -200,17 +396,25 @@ def test_game(quest, appid, seconds):
             return result("fail", "Steam rejected the launch command", exit_code=launch.returncode)
 
         def payloads():
-            return [row[:2] for row in quest.processes(appid, folder) if row[2]]
+            return {tuple(row[:2]) for row in quest.processes(appid, folder) if row[2]}
 
-        launched = wait_for(payloads, seconds, 2)
-        if not launched:
-            return result("fail", "No game executable appeared before the launch deadline")
-        elapsed = round(time.monotonic() - start, 2)
-        time.sleep(6)
-        survivors = payloads()
-        if not any(pid in survivors for pid in launched):
-            return result("fail", "Game executable exited during startup", launch_seconds=elapsed)
-        return result("pass", "Game executable survived the launch smoke test", launch_seconds=elapsed)
+        # Give Steam and Wine a quiet startup window before adding PRoot probes.
+        time.sleep(min(12, seconds / 2))
+        first_seen = {}
+        saw_payload = False
+        while time.monotonic() < start + seconds:
+            current = payloads()
+            now = time.monotonic()
+            saw_payload = saw_payload or bool(current)
+            first_seen = {pid: first_seen.get(pid, now) for pid in current}
+            for detected in first_seen.values():
+                if now - detected >= 6:
+                    return result("pass", "Game executable survived the launch smoke test",
+                                  launch_seconds=round(detected - start, 2))
+            time.sleep(3)
+        detail = ("No game executable remained running after startup" if saw_payload else
+                  "No game executable appeared before the launch deadline")
+        return result("fail", detail)
     finally:
         quest.processes(appid, folder, "stop")
         if not wait_for(lambda: not quest.processes(appid, folder), 10):
@@ -220,27 +424,47 @@ def test_game(quest, appid, seconds):
 
 
 def check_desktop(quest):
-    command = ("/usr/bin/python3", "/opt/quest/desktop-manager.py")
-    status = quest.guest(*command, "status")
-    if status.returncode:
-        return result("blocked", "Could not reach the desktop manager")
-    state = json.loads(status.stdout)
+    state = quest.desktop("status")
     if state["desktop_running"]:
         return result("blocked", "A desktop session is already running")
     if not state["desktop_available"]:
-        return result("blocked", "Plasma is missing")
-    start = time.monotonic()
-    try:
-        opened = quest.guest(*command, "start")
-        if opened.returncode:
-            return result("fail", "Desktop manager could not start Plasma", exit_code=opened.returncode)
-        if not json.loads(opened.stdout)["desktop_running"]:
-            return result("fail", "Plasma did not remain running")
-        return result("pass", "Plasma session started", launch_seconds=round(time.monotonic() - start, 2))
-    finally:
-        closed = quest.guest(*command, "stop")
-        if closed.returncode or json.loads(closed.stdout)["desktop_running"]:
-            raise RuntimeError("Could not return from Desktop")
+        return result("fail", "Plasma is missing from the installed package")
+    launches = []
+    for cycle in (1, 2):
+        started = time.monotonic()
+        try:
+            opened = quest.guest("/usr/bin/steamos-nested-desktop")
+            if opened.returncode:
+                raise RuntimeError(f"Desktop launch {cycle} failed (exit {opened.returncode})")
+            previous = {}
+
+            def plasma_ready():
+                nonlocal previous
+                previous = quest.guest_json("-c", DESKTOP_SESSION)
+                state = quest.desktop("status")
+                if previous["crash"] or not state["desktop_running"]:
+                    raise RuntimeError(f"Desktop launch {cycle} exited during Xwayland or Plasma startup")
+                return state["focus_id"] and all(previous[key] for key in ("wrapper", "xwayland", "wayland", "plasma"))
+
+            if not wait_for(plasma_ready, 25):
+                raise RuntimeError(f"Desktop launch {cycle} did not become ready: {previous}")
+            launches.append(round(time.monotonic() - started, 2))
+            time.sleep(5)
+            if not plasma_ready():
+                raise RuntimeError(f"Desktop launch {cycle} did not remain usable")
+        finally:
+            closed = quest.desktop("stop")
+            if closed["desktop_running"] or not wait_for(
+                lambda: not quest.exists(STATE + "desktop-mode.active") and dashboard_ready(quest), 35
+            ):
+                raise RuntimeError(f"Could not return to Gaming Mode after Desktop launch {cycle}")
+    return result("pass", "Steam launcher opened Plasma twice and returned to Gaming Mode both times",
+                  launch_seconds=launches)
+
+
+def dashboard_ready(quest):
+    return (quest.exists(STATE + "dashboard.ready") and
+            quest.adb_call("shell", "pidof", "steam").returncode == 0)
 
 
 def main():
@@ -251,10 +475,18 @@ def main():
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--features-only", action="store_true")
+    parser.add_argument("--recenter-wait", type=int, default=0, metavar="SECONDS",
+                        help="Wait for a Playspace reset in the headset and verify renderer alignment")
+    parser.add_argument("--stream-seconds", type=int, default=0, metavar="SECONDS",
+                        help="Measure the active PCVR decoder instead of running standalone checks")
+    parser.add_argument("--linked-screen", action="store_true",
+                        help="Require native keyed room view during an active linked-PC screen check")
     parser.add_argument("--appid", type=int, action="append", help="Limit checks to specific catalog AppIDs")
     args = parser.parse_args()
-    if args.timeout <= 0 or args.startup_timeout <= 0:
-        parser.error("Timeouts must be positive")
+    if args.timeout <= 0 or args.startup_timeout <= 0 or min(args.recenter_wait, args.stream_seconds) < 0:
+        parser.error("Launch timeouts must be positive and observation waits cannot be negative")
+    if args.linked_screen and not args.stream_seconds:
+        parser.error("--linked-screen requires --stream-seconds")
     try:
         quest = Quest(args.adb, args.serial)
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
@@ -280,6 +512,15 @@ def main():
                        for row in report[group].values()))
 
     running = quest.adb_call("shell", "ps", "-A", "-o", "NAME").stdout.splitlines()
+    if args.stream_seconds:
+        result_row = report["features"]
+        if "vrlink" in running:
+            run_check(result_row, "pcvr_decoder", lambda: check_stream(quest, args.stream_seconds))
+            run_check(result_row, "pcvr_controller_tracking", lambda: check_controller_poses(quest))
+            run_check(result_row, "pcvr_passthrough", lambda: check_stream_passthrough(quest, args.linked_screen))
+        else:
+            result_row["pcvr_decoder"] = result("blocked", "Start a PCVR stream before running this check")
+        return finish()
     if "vrlink" in running:
         report["features"]["standalone_session"] = result("blocked", "Stop the active PCVR stream")
         return finish()
@@ -292,8 +533,7 @@ def main():
         report["features"]["app_startup"] = result("pass", "Android accepted activity launch")
     else:
         start = None
-    ready = wait_for(lambda: quest.exists(STATE + "dashboard.ready") and
-                     quest.adb_call("shell", "pidof", "steam").returncode == 0, args.startup_timeout, 2)
+    ready = wait_for(lambda: dashboard_ready(quest), args.startup_timeout, 2)
     if not ready:
         report["features"]["dashboard_ready"] = result("fail", "Steam dashboard did not become ready")
         return finish()
@@ -304,27 +544,33 @@ def main():
         report["installed_os"] = json.loads(installed or "null")
     except ValueError:
         report["features"]["os_build_metadata"] = result("fail", "Invalid installed build record")
+    features = report["features"]
     try:
-        check_features(quest, report["features"])
+        check_features(quest, features)
     except (RuntimeError, ValueError, StopIteration, subprocess.SubprocessError) as error:
-        report["features"]["automated_probe"] = result("blocked", str(error))
+        features["automated_probe"] = result("fail", str(error))
+    run_check(features, "playspace_recenter", lambda: check_playspace(quest, args.recenter_wait))
+    run_check(features, "performance_settings", lambda: check_performance(quest))
+    run_check(features, "angular_foveation", lambda: check_foveation(quest))
+    run_check(features, "desktop_session", lambda: check_desktop(quest))
+    run_check(features, "audio_server", lambda: check_audio_server(quest))
     save()
     if not args.features_only:
         for game in json.loads((ROOT / "games.json").read_text(encoding="utf-8")):
             appid = game["appid"]
             if args.appid and appid not in args.appid:
                 continue
-            try:
-                row = test_game(quest, appid, args.timeout)
-            except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                row = result("blocked", str(error))
+            if game["status"] == "unsupported":
+                row = result("skipped", "Catalog marks this game unsupported")
+            else:
+                try:
+                    row = test_game(quest, appid, args.timeout)
+                except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                    row = result("blocked", str(error))
             report["games"][str(appid)] = {"name": game["name"], "compatibility": game["status"], **row}
             print(f"{game['name']}: {row['status']}. {row['detail']}", flush=True)
             save()
-    try:
-        report["features"]["desktop_session"] = check_desktop(quest)
-    except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        report["features"]["desktop_session"] = result("fail", str(error))
+        run_check(features, "audio_server_after_games", lambda: check_audio_server(quest))
     return finish()
 
 

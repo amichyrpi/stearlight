@@ -593,7 +593,9 @@ def main():
                     "dxgi.maxDeviceMemory = 768; dxgi.maxSharedMemory = 768")
         env["DXVK_CONFIG"] = defaults + "; " + env.get("DXVK_CONFIG", "")
         args += ["-job-worker-count", "3"]
-        overrides = "winebus.sys=d;wineusb.sys=d;winebth.sys=d;winemenubuilder.exe=d;tabtip.exe=d;UnityCrashHandler64.exe=d"
+        # OpenVR owns the controllers. Keep these Wine services out of the
+        # startup process peak even when the existing prefix predates our defaults.
+        overrides = "plugplay.exe=d;wevtsvc=d;winebus.sys=d;wineusb.sys=d;winebth.sys=d;winemenubuilder.exe=d;tabtip.exe=d;UnityCrashHandler64.exe=d"
         env["WINEDLLOVERRIDES"] = overrides + ";" + env.get("WINEDLLOVERRIDES", "")
     if appid in flat_unity:
         width, height = (960, 540) if env.get("STEARLIGHT_QUEST_GAME_PROFILE", "1") != "0" else (1280, 720)

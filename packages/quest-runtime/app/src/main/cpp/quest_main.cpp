@@ -73,7 +73,7 @@ struct Runtime {
  XrPerfSettingsLevelEXT cpuLevel=XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
  XrPerfSettingsLevelEXT gpuLevel=XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
  double profilePollAt=0;
- bool timingGraph=false;
+ bool timingGraph=false,foveationStatusDirty=true;
  timespec timingSettingsStamp{};
  bool cpuThermalLimited=false;
  double boostPollAt=0,boostRetryAt=0;
@@ -105,9 +105,21 @@ struct Runtime {
   const bool active=value!=std::string::npos&&data.compare(value,4,"true")==0;
   if(active!=timingGraph){
    timingGraph=active;
+   foveationStatusDirty=true;
    eyesDirty=true;
    LOG("SteamVR timing graph source resolution: %s",active?"enabled":"disabled");
   }
+ }
+ void publishFoveationStatus(bool active){
+  foveationStatusDirty=false;
+  const std::string path=directory+"/foveation.status";
+  const std::string temporary=path+".next";
+  FILE* output=fopen(temporary.c_str(),"w");
+  if(!output)return;
+  if(active)fprintf(output,"angular %d %d %d %d\n",quest::FocusView::pixelsPerDegree(),
+                    quest::focusDegrees,quest::focusPixels,timingGraph);
+  else fputs("inactive\n",output);
+  if(fclose(output)==0)rename(temporary.c_str(),path.c_str());
  }
  XrPath path(const char* s){XrPath p;XR(xrStringToPath(instance,s,&p));return p;}
  void egl(){
@@ -504,10 +516,11 @@ struct Runtime {
   const bool inset=angularFoveation&&!loadingMovie&&gpu.hasImage()&&
                    focus[0].fit(frameViews[0].fov)&&focus[1].fit(frameViews[1].fov);
   if(inset!=lastInset){
-   eyesDirty=true;lastInset=inset;
+   eyesDirty=true;lastInset=inset;foveationStatusDirty=true;
    if(inset)LOG("Angular foveation active: %d px/deg over %d degrees (%d pixels per eye)",
                 quest::FocusView::pixelsPerDegree(),quest::focusDegrees,quest::focusPixels);
   }
+  if(foveationStatusDirty)publishFoveationStatus(inset);
   // Keep the imported image leased through both stereo draws. The next adoption
   // retires it only after this iteration's glFinish. Clearing freshness here
   // does not return the allocation to Linux.

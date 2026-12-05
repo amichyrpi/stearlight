@@ -55,7 +55,8 @@ def verify(apk):
         if digest.hexdigest() != archive.read('assets/rootfs.sha256').decode('ascii').strip():
             raise ValueError('Rootfs content SHA-256 mismatch')
         required = {
-            'opt/quest/desktop-app-session.sh', 'opt/quest/desktop-icons/desktop.png',
+            'opt/quest/desktop-app-session.sh', 'opt/quest/desktop-headset.sh', 'opt/quest/desktop-xwayland.sh',
+            'opt/quest/desktop-icons/desktop.png',
             'opt/quest/libquest_steam_update_ui.so',
             'opt/stearlight-desktop/usr/share/pixmaps/steamos.png',
             'opt/frame-gamescope/bin/mangoapp',
@@ -67,6 +68,7 @@ def verify(apk):
             'opt/quest/libquest_audio_identity.so',
             'opt/quest/libquest_android_gamepad.so',
             'opt/quest/frame_menus.py', 'opt/quest/frame-menu-bridge.js', 'opt/quest/gamescope-perf.py',
+            'opt/quest/desktop-ui-bridge.js',
             'opt/quest/desktop-windows.js', 'opt/quest/desktop-run-app.sh',
             'opt/quest/renpy/7.5.3/lib/py2-linux-aarch64/python',
             'opt/quest/renpy/7.5.3/lib/py2-linux-aarch64/librenpython.so',
@@ -99,6 +101,14 @@ def verify(apk):
                         with overlay.extractfile(member) as component:
                             if b'/run/stearlight/quest/standing-origin' not in component.read():
                                 raise ValueError('Quest runtime component lacks playspace recenter support: ' + name)
+                    if name == 'opt/quest/desktop-headset.sh':
+                        with overlay.extractfile(member) as launcher:
+                            if b'WLR_XWAYLAND=/opt/quest/desktop-xwayland.sh' not in launcher.read():
+                                raise ValueError('The headset desktop launcher is missing its Xwayland wrapper')
+                    if name == 'opt/quest/desktop-ui-bridge.js':
+                        with overlay.extractfile(member) as bridge:
+                            if b'globalThis.__stearlightDesktopInstall = install' not in bridge.read():
+                                raise ValueError('The Desktop API bridge is missing its Steam Vite entry point')
                     required.remove(name)
         if required:
             raise ValueError('Incomplete Quest runtime: ' + ', '.join(sorted(required)))
