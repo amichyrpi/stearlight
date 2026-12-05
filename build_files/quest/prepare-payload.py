@@ -261,6 +261,7 @@ def stage_update_helpers(overlay, downloads):
         # Only our loader boundary should run these glibc tools.
         (overlay / "usr/bin" / name).unlink()
     for name in ("steam-os-update.py", "steam_os_update_catalog.py", "prepare-os-runtime.py", "activate-os-update.py", "optimize-streaming-shaders.py",
+                 "stage-fixed-foveation.py",
                  "steamdeck-images.pem", "steamos-dev-images.pem",
                  "systemui-overlay-bridge.js", "roomview-bridge.js"):
         shutil.copy2(REPO / "packages/quest-runtime/linux" / name, quest / name)
@@ -455,6 +456,8 @@ def main():
     for name in ("proton-game-launcher.py", "proton-runtime-entry.sh", "audio-namespace-launcher.sh",
                  "standable-host.py", "prepare-standable.py"):
         shutil.copyfile(linux / name, quest / name)
+    shutil.copyfile(linux / "with-fixed-foveation", quest / "with-fixed-foveation")
+    (quest / "with-fixed-foveation").chmod(0o755)
     # Optional separately built bridge. Proprietary Standable assets remain
     # installed by Steam; a private SDK dependency can be supplied explicitly.
     destination = quest / "standable"

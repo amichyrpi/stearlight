@@ -288,7 +288,12 @@ def stage(item, channel='stable'):
     extracted.mkdir()
     # Android owns all extracted files. Do not restore Valve's Unix owners.
     progress('Installing SteamOS update', 'Extracting the Steam Frame runtime')
-    tool('btrfs', 'restore', '-S', '--path-regex', '^/(|opt(|/steamvr(|/.*)))$', image, extracted)
+    restore = (
+        r'^/(|opt(|/steamvr(|/.*))|usr(|/lib(|/libVkLayer_VALVE_fdm_injection\.so)'
+        r'|/share(|/vulkan(|/explicit_layer\.d(|/VkLayer_VALVE_fdm_injection\.json))'
+        r'|/openxr(|/1(|/api_layers(|/implicit\.d(|/XrApiLayer_VALVE_fdm_injection\.json)))))))$'
+    )
+    tool('btrfs', 'restore', '-S', '--path-regex', restore, image, extracted)
     runtime = extracted / 'opt/steamvr'
     restore_executables(runtime)
     for name in ('vrserver', 'vrstartup', 'vrcompositor', 'vrdashboard', 'vrclient.so'):
@@ -300,6 +305,7 @@ def stage(item, channel='stable'):
     progress('Preparing SteamOS update', 'Keeping Quest tracking, audio and graphics adapters')
     environment = {**os.environ, 'STEARLIGHT_STEAMVR_ROOT': str(runtime)}
     subprocess.run(['/usr/bin/python3', str(QUEST / 'prepare-os-runtime.py'), str(runtime)], env=environment, check=True)
+    subprocess.run(['/usr/bin/python3', str(QUEST / 'stage-fixed-foveation.py'), str(extracted), str(runtime)], check=True)
     for script in ('prepare-vrclient.sh', 'prepare-frame-controls.sh'):
         subprocess.run(['/bin/sh', str(QUEST / script)], env=environment, check=True)
     subprocess.run(['/usr/bin/python3', str(QUEST / 'optimize-streaming-shaders.py'), str(runtime)], check=True)

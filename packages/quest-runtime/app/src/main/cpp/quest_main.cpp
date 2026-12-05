@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <stdexcept>
 #include <ctime>
@@ -35,6 +36,8 @@
 #include <sys/system_properties.h>
 #include "hand_render.h"
 #include "android_gamepad.h"
+#include "fixed_foveation.h"
+#include "angular_foveation.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO,"StearlightXR",__VA_ARGS__)
 static void check(XrResult result,const char* name){if(XR_FAILED(result)){LOG("%s failed: %d",name,result);throw std::runtime_error(name);}}
@@ -55,9 +58,10 @@ struct Runtime {
  XrActionSet actions=XR_NULL_HANDLE;XrAction gripAction=XR_NULL_HANDLE,aimAction=XR_NULL_HANDLE,triggerAction=XR_NULL_HANDLE,squeezeAction=XR_NULL_HANDLE,stickAction=XR_NULL_HANDLE;
  XrAction buttonActions[6]{};XrAction touchAction=XR_NULL_HANDLE,hapticAction=XR_NULL_HANDLE,selectAction=XR_NULL_HANDLE;
  XrPath hands[2]{};Eye eyes[2],statusEye;XrTime statusUpdated=0;bool running=false,visible=false,focused=false;
+ FixedFoveation foveation;
  QuestTracking* tracking=nullptr;QuestMotion* motion=nullptr;QuestMotion* controllerMotion=nullptr;GLuint framebuffer=0;GpuBridge gpu;VideoBridge video;
  XrView frameViews[2]={{XR_TYPE_VIEW},{XR_TYPE_VIEW}};bool haveFrameViews=false;
- bool eyesDirty=true,lastLoading=true,lastPassthrough=false;
+ bool eyesDirty=true,lastLoading=true,lastPassthrough=false,lastInset=false,angularFoveation=false;
  bool haveStage=false,playSpacePublished=false;
  std::chrono::steady_clock::time_point eyeReport{};double eyeMs=0;unsigned eyeFrames=0;
  PFN_xrConvertTimeToTimespecTimeKHR timeToMonotonic=nullptr;
@@ -69,6 +73,8 @@ struct Runtime {
  XrPerfSettingsLevelEXT cpuLevel=XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
  XrPerfSettingsLevelEXT gpuLevel=XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
  double profilePollAt=0;
+ bool timingGraph=false;
+ timespec timingSettingsStamp{};
  bool cpuThermalLimited=false;
  double boostPollAt=0,boostRetryAt=0;
  timespec boostStamp[2]{};uint32_t boostMenu=0;
@@ -83,6 +89,26 @@ struct Runtime {
  bool controllerProfile[2]{true,true},plusProfile[2]{},lastHands=false;XrPath touchProfile=XR_NULL_PATH,touchPlusProfile=XR_NULL_PATH,touchProProfile=XR_NULL_PATH;
  quest::Headset device=quest::Headset::Unknown;bool touchPlusSupported=false,touchProSupported=false;
  bool has(const std::vector<XrExtensionProperties>& e,const char* name){for(const auto& p:e)if(!strcmp(p.extensionName,name))return true;return false;}
+ void updateTimingGraph(){
+  const std::string path=directory+"/../rootfs/opt/steam/config/steamvr.vrsettings";
+  struct stat settings{};
+  if(stat(path.c_str(),&settings)||
+     (settings.st_mtim.tv_sec==timingSettingsStamp.tv_sec&&
+      settings.st_mtim.tv_nsec==timingSettingsStamp.tv_nsec))return;
+  std::ifstream input(path);
+  if(!input)return;
+  timingSettingsStamp=settings.st_mtim;
+  const std::string data{std::istreambuf_iterator<char>(input),{}};
+  const size_t key=data.find("\"perfGraphInHMD\"");
+  const size_t colon=key==std::string::npos?key:data.find(':',key);
+  const size_t value=colon==std::string::npos?colon:data.find_first_not_of(" \t\r\n",colon+1);
+  const bool active=value!=std::string::npos&&data.compare(value,4,"true")==0;
+  if(active!=timingGraph){
+   timingGraph=active;
+   eyesDirty=true;
+   LOG("SteamVR timing graph source resolution: %s",active?"enabled":"disabled");
+  }
+ }
  XrPath path(const char* s){XrPath p;XR(xrStringToPath(instance,s,&p));return p;}
  void egl(){
   display=eglGetDisplay(EGL_DEFAULT_DISPLAY);if(!eglInitialize(display,nullptr,nullptr))throw std::runtime_error("eglInitialize");
@@ -92,6 +118,15 @@ struct Runtime {
   context=eglCreateContext(display,config,EGL_NO_CONTEXT,contextAttributes);surface=eglCreatePbufferSurface(display,config,surfaceAttributes);
   if(!eglMakeCurrent(display,surface,surface,context))throw std::runtime_error("eglMakeCurrent");
   LOG("Android GLES renderer: %s",glGetString(GL_RENDERER));
+ }
+ bool supportsScaledBinFoveation(){
+  GLint count=0;
+  glGetIntegerv(GL_NUM_EXTENSIONS,&count);
+  for(GLint i=0;i<count;i++){
+   const auto* name=reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS,i));
+   if(name&&!strcmp(name,"GL_QCOM_texture_foveated"))return true;
+  }
+  return false;
  }
  void initialize(android_app* value){
   app=value;JNIEnv* env;app->activity->vm->AttachCurrentThread(&env,nullptr);
@@ -125,6 +160,12 @@ struct Runtime {
   auto loader=function<PFN_xrInitializeLoaderKHR>(XR_NULL_HANDLE,"xrInitializeLoaderKHR");XrLoaderInitInfoAndroidKHR loaderInfo{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};loaderInfo.applicationVM=app->activity->vm;loaderInfo.applicationContext=app->activity->clazz;XR(loader(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&loaderInfo)));
   uint32_t n=0;XR(xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr));std::vector<XrExtensionProperties> extensions(n,{XR_TYPE_EXTENSION_PROPERTIES});XR(xrEnumerateInstanceExtensionProperties(nullptr,n,&n,extensions.data()));
   std::vector<const char*> enabled={XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
+  const bool useFoveation=access((directory+"/foveation.disabled").c_str(),F_OK)!=0;
+  bool fixedFoveation=useFoveation &&
+   std::all_of(std::begin(FixedFoveation::extensions),std::end(FixedFoveation::extensions),
+               [&](const char* name){return has(extensions,name);});
+  if(fixedFoveation)
+   enabled.insert(enabled.end(),std::begin(FixedFoveation::extensions),std::end(FixedFoveation::extensions));
   for(const auto& extension:extensions)LOG("OpenXR extension %s",extension.extensionName);
   simultaneousExtension=has(extensions,"XR_META_simultaneous_hands_and_controllers");
   detachedExtension=simultaneousExtension&&has(extensions,"XR_META_detached_controllers");
@@ -174,16 +215,44 @@ struct Runtime {
   uint32_t viewsCount=0;XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&viewsCount,nullptr));if(viewsCount!=2)throw std::runtime_error("Expected stereo view configuration");
   std::vector<XrViewConfigurationView> views(viewsCount,{XR_TYPE_VIEW_CONFIGURATION_VIEW});XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,viewsCount,&viewsCount,views.data()));
   uint32_t formatCount;XR(xrEnumerateSwapchainFormats(session,0,&formatCount,nullptr));std::vector<int64_t> formats(formatCount);XR(xrEnumerateSwapchainFormats(session,formatCount,&formatCount,formats.data()));int64_t format=GL_SRGB8_ALPHA8;if(std::find(formats.begin(),formats.end(),format)==formats.end())format=GL_RGBA8;
+  XrSwapchainCreateInfo eyeSwaps[2]={{XR_TYPE_SWAPCHAIN_CREATE_INFO},{XR_TYPE_SWAPCHAIN_CREATE_INFO}};
   for(int i=0;i<2;i++){
    // Preserve each headset's display detail, within the runtime's limits.
    auto size=quest::eyeSize(device,views[i].recommendedImageRectWidth,views[i].recommendedImageRectHeight,views[i].maxImageRectWidth,views[i].maxImageRectHeight);
    Eye& eye=eyes[i];eye.width=size.width;eye.height=size.height;
    LOG("Eye %d requested %ux%u; recommended %ux%u; maximum %ux%u",i,eye.width,eye.height,views[i].recommendedImageRectWidth,views[i].recommendedImageRectHeight,views[i].maxImageRectWidth,views[i].maxImageRectHeight);
-   XrSwapchainCreateInfo swap{XR_TYPE_SWAPCHAIN_CREATE_INFO};swap.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_SAMPLED_BIT;swap.format=format;swap.sampleCount=1;swap.width=eye.width;swap.height=eye.height;swap.faceCount=1;swap.arraySize=1;swap.mipCount=1;XR(xrCreateSwapchain(session,&swap,&eye.chain));uint32_t count=0;XR(xrEnumerateSwapchainImages(eye.chain,0,&count,nullptr));eye.images.resize(count,{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});XR(xrEnumerateSwapchainImages(eye.chain,count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images.data())));
+   auto& swap=eyeSwaps[i];
+   swap.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+   swap.format=format;swap.sampleCount=1;swap.width=eye.width;swap.height=eye.height;
+   swap.faceCount=swap.arraySize=swap.mipCount=1;
+  }
+  angularFoveation=useFoveation&&
+   std::all_of(std::begin(eyes),std::end(eyes),[](const Eye& eye){
+    return eye.width>=quest::focusPixels&&eye.height>=quest::focusPixels;
+   });
+  if(fixedFoveation&&!angularFoveation&&supportsScaledBinFoveation()){
+   XrResult result=foveation.initialize(instance,session);
+   for(int i=0;i<2&&XR_SUCCEEDED(result);i++)
+    result=foveation.createEye(session,eyeSwaps[i],eyes[i].chain);
+   if(XR_FAILED(result)){
+    LOG("Fixed foveation unavailable: %d; using standard stereo swapchains",result);
+    for(auto& eye:eyes)if(eye.chain){xrDestroySwapchain(eye.chain);eye.chain=XR_NULL_HANDLE;}
+    foveation.shutdown();
+   }else LOG("Fixed foveation active on both OpenXR eyes (high)");
+  }
+  for(int i=0;i<2;i++){
+   auto& eye=eyes[i];
+   if(!eye.chain)XR(xrCreateSwapchain(session,&eyeSwaps[i],&eye.chain));
+   uint32_t count=0;
+   XR(xrEnumerateSwapchainImages(eye.chain,0,&count,nullptr));
+   eye.images.resize(count,{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+   XR(xrEnumerateSwapchainImages(eye.chain,count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images.data())));
   }
   tracking->width=eyes[0].width;tracking->height=eyes[0].height;glGenFramebuffers(1,&framebuffer);
   XrSwapchainCreateInfo statusSwap{XR_TYPE_SWAPCHAIN_CREATE_INFO};statusSwap.usageFlags=XR_SWAPCHAIN_USAGE_SAMPLED_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;statusSwap.format=GL_SRGB8_ALPHA8;statusSwap.sampleCount=1;statusSwap.width=450;statusSwap.height=450;statusSwap.faceCount=statusSwap.arraySize=statusSwap.mipCount=1;XR(xrCreateSwapchain(session,&statusSwap,&statusEye.chain));uint32_t statusCount=0;XR(xrEnumerateSwapchainImages(statusEye.chain,0,&statusCount,nullptr));statusEye.images.resize(statusCount,{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});XR(xrEnumerateSwapchainImages(statusEye.chain,statusCount,&statusCount,reinterpret_cast<XrSwapchainImageBaseHeader*>(statusEye.images.data())));
   gpu.initialize(display,directory,eyes[0].width*2,eyes[0].height);
+  if(angularFoveation)
+   angularFoveation=gpu.initializeFoveation(eyes[0].width,eyes[0].height,quest::focusPixels,format);
   video.initialize(directory);
   if(has(extensions,XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME)){
    getRate=function<PFN_xrGetDisplayRefreshRateFB>(instance,"xrGetDisplayRefreshRateFB");requestRate=function<PFN_xrRequestDisplayRefreshRateFB>(instance,"xrRequestDisplayRefreshRateFB");auto enumerate=function<PFN_xrEnumerateDisplayRefreshRatesFB>(instance,"xrEnumerateDisplayRefreshRatesFB");uint32_t count=0;XR(enumerate(session,0,&count,nullptr));std::vector<float> rates(count);XR(enumerate(session,count,&count,rates.data()));for(float rate:rates)LOG("Supported display refresh %.0f Hz",rate);XR(getRate(session,&tracking->refresh_hz));if(std::find(rates.begin(),rates.end(),requestedRate)==rates.end())requestedRate=tracking->refresh_hz;XR(requestRate(session,requestedRate));LOG("Current display refresh %.0f Hz; requested %.0f Hz",tracking->refresh_hz,requestedRate);
@@ -371,6 +440,7 @@ struct Runtime {
   if(boostNow>=profilePollAt){
    profilePollAt=boostNow+1;std::string profile;std::ifstream input(directory+"/performance-profile");input>>profile;
    if(profile=="Performance"||profile=="Powersave")powersave=profile=="Powersave";
+   if(angularFoveation)updateTimingGraph();
   }
   uint32_t menu=sample.buttons[0]&QUEST_MENU;
   if(menu&&!boostMenu)loadingBoost.request(boostNow,2);
@@ -404,8 +474,6 @@ struct Runtime {
   bool compositionReady=access((directory+"/passthrough.composition-ready").c_str(),F_OK)==0;
   if(!loadingMovie&&visible&&compositionReady)camera.update();else camera.suspend();
   bool passthroughActive=camera.active;
-  // The desktop SteamVR output currently has an opaque background. Keep the
-  // working camera view available; mixed composition needs transparent output.
   XrCompositionLayerProjectionView projectionViews[2]={{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
   gpu.poll();
   bool showHands=!loading&&handTracking.visible();
@@ -432,21 +500,48 @@ struct Runtime {
     }
    }haveFrameViews=true;
   }
-  // Keep the imported image leased through both eye reads. The next adoption
+  quest::FocusView focus[2];
+  const bool inset=angularFoveation&&!loadingMovie&&gpu.hasImage()&&
+                   focus[0].fit(frameViews[0].fov)&&focus[1].fit(frameViews[1].fov);
+  if(inset!=lastInset){
+   eyesDirty=true;lastInset=inset;
+   if(inset)LOG("Angular foveation active: %d px/deg over %d degrees (%d pixels per eye)",
+                quest::FocusView::pixelsPerDegree(),quest::focusDegrees,quest::focusPixels);
+  }
+  // Keep the imported image leased through both stereo draws. The next adoption
   // retires it only after this iteration's glFinish. Clearing freshness here
   // does not return the allocation to Linux.
   gpu.finish();
   bool drewEyes=state.shouldRender&&eyesDirty;
   auto eyeStart=std::chrono::steady_clock::now();
   // OpenXR reuses the most recently released image. Reproject repeated Linux
-  // frames without redrawing seven million pixels at every headset tick.
+  // frames without redrawing the same pixels at every headset tick.
   if(state.shouldRender&&eyesDirty&&showHands)handRender.update(handTracking);
   if(state.shouldRender)for(int i=0;i<2;i++){
    Eye& eye=eyes[i];
+   const auto width=static_cast<int32_t>(eye.width),height=static_cast<int32_t>(eye.height);
    if(eyesDirty){
-   uint32_t index;XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};XR(xrAcquireSwapchainImage(eye.chain,&acquire,&index));XrSwapchainImageWaitInfo imageWait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};imageWait.timeout=XR_INFINITE_DURATION;XR(xrWaitSwapchainImage(eye.chain,&imageWait));glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,eye.images[index].image,0);glViewport(0,0,eye.width,eye.height);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glClearColor(0,0,0,passthroughActive?0:1);glClear(GL_COLOR_BUFFER_BIT);if(!loadingMovie){gpu.draw(i,passthroughActive);if(showHands)handRender.draw(handTracking,frameViews[i],eye.width,eye.height);}glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};XR(xrReleaseSwapchainImage(eye.chain,&release));
+    uint32_t imageIndex=0;
+    XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XR(xrAcquireSwapchainImage(eye.chain,&acquire,&imageIndex));
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout=XR_INFINITE_DURATION;XR(xrWaitSwapchainImage(eye.chain,&wait));
+    glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,eye.images[imageIndex].image,0);
+    glViewport(0,0,width,height);glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glClearColor(0,0,0,passthroughActive?0:1);glClear(GL_COLOR_BUFFER_BIT);
+    if(!loadingMovie){
+     gpu.draw(i,passthroughActive,inset?focus[i].crop:nullptr,timingGraph);
+     if(showHands)handRender.draw(handTracking,frameViews[i],width,height);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();
+    XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    XR(xrReleaseSwapchainImage(eye.chain,&release));
    }
-   projectionViews[i].pose=frameViews[i].pose;projectionViews[i].fov=frameViews[i].fov;projectionViews[i].subImage={eye.chain,{{0,0},{static_cast<int32_t>(eye.width),static_cast<int32_t>(eye.height)}},0};
+   projectionViews[i].pose=frameViews[i].pose;
+   projectionViews[i].fov=frameViews[i].fov;
+   projectionViews[i].subImage={eye.chain,{{0,0},{width,height}},0};
   }
   if(state.shouldRender)eyesDirty=false;
   XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};projection.space=stage;projection.layerFlags=passthroughActive?XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT:0;projection.viewCount=2;projection.views=projectionViews;
@@ -463,6 +558,6 @@ struct Runtime {
   static uint32_t frames=0;if(++frames%1200==0){if(getRate)XR(getRate(session,&tracking->refresh_hz));LOG("Tracking frames %u, rate=%.0f focused=%d sync=%d HMD=(%.3f %.3f %.3f) hand flags=(%u %u)",frames,tracking->refresh_hz,focused,syncResult,tracking->headset.position[0],tracking->headset.position[1],tracking->headset.position[2],tracking->grip[0].flags,tracking->grip[1].flags);for(int i=0;i<2;i++){XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};XR(xrGetCurrentInteractionProfile(session,hands[i],&profile));plusProfile[i]=touchPlusProfile!=XR_NULL_PATH&&profile.interactionProfile==touchPlusProfile;controllerProfile[i]=profile.interactionProfile==touchProfile||plusProfile[i]||(touchProProfile!=XR_NULL_PATH&&profile.interactionProfile==touchProProfile);if(controllerProfile[i])proControllers[i]=touchProProfile!=XR_NULL_PATH&&profile.interactionProfile==touchProProfile;else if(detachedExtension&&touchProProfile!=XR_NULL_PATH){XrInteractionProfileState detachedProfile{XR_TYPE_INTERACTION_PROFILE_STATE};if(XR_SUCCEEDED(xrGetCurrentInteractionProfile(session,controllerPaths[i+2],&detachedProfile))&&detachedProfile.interactionProfile==touchProProfile)proControllers[i]=true;}char name[XR_MAX_PATH_LENGTH]="none";uint32_t size;if(profile.interactionProfile)XR(xrPathToString(instance,profile.interactionProfile,sizeof(name),&size,name));LOG("Hand %d current profile %s",i,name);}}
  }
  void idle(){physicalGamepad.tick(false);gpu.poll();gpu.finish();}
- void shutdown(){multimodal.shutdown();physicalGamepad.shutdown();handRender.shutdown();handTracking.shutdown();video.shutdown();camera.shutdown();gpu.shutdown();if(hapticSocket>=0){close(hapticSocket);unlink((directory+"/haptics.sock").c_str());}if(motion)munmap(motion,sizeof(*motion));if(controllerMotion)munmap(controllerMotion,sizeof(QuestMotion)*QUEST_CONTROLLER_MOTION_COUNT);if(tracking&&tracking!=MAP_FAILED)munmap(tracking,sizeof(*tracking));if(session)xrDestroySession(session);if(instance)xrDestroyInstance(instance);if(display!=EGL_NO_DISPLAY){eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);eglTerminate(display);}app->activity->vm->DetachCurrentThread();}
+ void shutdown(){multimodal.shutdown();physicalGamepad.shutdown();handRender.shutdown();handTracking.shutdown();video.shutdown();camera.shutdown();gpu.shutdown();if(hapticSocket>=0){close(hapticSocket);unlink((directory+"/haptics.sock").c_str());}if(motion)munmap(motion,sizeof(*motion));if(controllerMotion)munmap(controllerMotion,sizeof(QuestMotion)*QUEST_CONTROLLER_MOTION_COUNT);if(tracking&&tracking!=MAP_FAILED)munmap(tracking,sizeof(*tracking));foveation.shutdown();if(session)xrDestroySession(session);if(instance)xrDestroyInstance(instance);if(display!=EGL_NO_DISPLAY){eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);eglTerminate(display);}app->activity->vm->DetachCurrentThread();}
 };
 extern "C" void android_main(android_app* app){Runtime runtime;runtime.app=app;try{while(!app->destroyRequested&&(!app->window||app->activityState!=APP_CMD_RESUME)){int events;android_poll_source* source;if(ALooper_pollOnce(50,nullptr,&events,reinterpret_cast<void**>(&source))>=0&&source)source->process(app,source);}if(app->destroyRequested)return;LOG("Android VR activity resumed with a native window");runtime.initialize(app);while(!app->destroyRequested){int events;android_poll_source* source;while(ALooper_pollOnce(runtime.running?0:50,nullptr,&events,reinterpret_cast<void**>(&source))>=0){if(source)source->process(app,source);if(app->destroyRequested)break;}if(app->destroyRequested||!runtime.events())break;if(runtime.running)runtime.frame();else runtime.idle();}}catch(const std::exception& e){LOG("Native runtime stopped: %s",e.what());}runtime.shutdown();}

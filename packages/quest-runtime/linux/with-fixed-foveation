@@ -1,0 +1,35 @@
+#!/bin/sh
+# Enable Valve's fixed profile on a compatible Vulkan renderer.
+set -eu
+layer=/opt/steamvr/quest-fixed-foveation
+openvr=0
+if [ "${1:-}" = --openvr ]; then
+    openvr=1
+    shift
+fi
+if [ -r "$layer/libVkLayer_VALVE_fdm_injection.so" ] &&
+   [ -r "$layer/vulkan/VkLayer_VALVE_fdm_injection.json" ] &&
+   { [ "$openvr" = 1 ] || {
+       [ -r "$layer/openxr/XrApiLayer_VALVE_fdm_injection.json" ] &&
+       [ -r /opt/steamvr/steamxr_linuxarm64.json ];
+   }; }; then
+    if [ -n "${VK_LAYER_PATH:-}" ]; then
+        export VK_LAYER_PATH="$layer/vulkan:$VK_LAYER_PATH"
+    else
+        export VK_ADD_LAYER_PATH="$layer/vulkan${VK_ADD_LAYER_PATH:+:$VK_ADD_LAYER_PATH}"
+    fi
+    export VK_INSTANCE_LAYERS="VK_LAYER_VALVE_fdm_injection${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}"
+    export FDM_DEBUG=enable,disable_offsets FOVE_LEVEL=hi
+    if [ "$openvr" = 1 ]; then
+        # Use the eye image sizes registered by SteamVR's Proton interop.
+        export FDM_DEBUG="$FDM_DEBUG,synth"
+        unset FDM_SWAPCHAIN_SIZE
+    else
+        export XR_API_LAYER_PATH="$layer/openxr${XR_API_LAYER_PATH:+:$XR_API_LAYER_PATH}"
+        export XR_ENABLE_API_LAYERS="XR_APILAYER_VALVE_fdm_injection${XR_ENABLE_API_LAYERS:+:$XR_ENABLE_API_LAYERS}"
+        export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
+    fi
+else
+    echo "Stearlight: Valve fixed foveation is unavailable in this SteamVR runtime" >&2
+fi
+exec "$@"

@@ -616,6 +616,10 @@ def main():
     if appid in {*flat_unity, "2370570"} and Path(args[0]).name == "proton":
         exec_proton(args, env, Path(env["STEAM_COMPAT_DATA_PATH"]))
     elif Path(args[0]).name == "proton":
+        foveation = "/opt/quest/with-fixed-foveation"
+        if (appid == "667970" and env.get("STEARLIGHT_VTOL_FIXED_FOVEATION", "1") != "0"
+                and os.access(foveation, os.X_OK)):
+            os.execve(foveation, [foveation, "--openvr", "/usr/bin/python3", *args], env)
         os.execve("/usr/bin/python3", ["/usr/bin/python3", *args], env)
     else:
         os.execvpe(args[0], args, env)

@@ -74,17 +74,21 @@
     if ((profile === 'Performance' || profile === 'Powersave') && profile !== state.profile)
       call('frame-settings', { profile }).catch(console.warn);
   };
-  const perf = globalThis.SteamClient?.System?.Perf;
-  if (perf) {
-    const register = perf.RegisterForStateChanges.bind(perf), update = perf.UpdateSettings.bind(perf);
+  function installPerf() {
+    const system = globalThis.SteamClient?.System;
+    if (!system) return;
+    const perf = system.Perf ??= {};
+    if (perf.__stearlight) return;
+    perf.__stearlight = true;
+    const register = perf.RegisterForStateChanges?.bind(perf), update = perf.UpdateSettings?.bind(perf);
     perf.RegisterForStateChanges = callback => {
       // The generic Linux daemon also emits placeholder PC limits. Keep those
       // events from replacing the Quest's supported controls and saved values.
-      const native = register(() => emit(callback)); listeners.add(callback); emit(callback);
+      const native = register?.(() => emit(callback)); listeners.add(callback); emit(callback);
       return { unregister() { listeners.delete(callback); native?.unregister(); } };
     };
     perf.UpdateSettings = value => {
-      if (!Update) return update(value);
+      if (!Update) return update?.(value);
       const delta = Update.deserializeBinary(value).toObject();
       const fields = {}, global = delta.settings_delta?.global || {}, app = delta.settings_delta?.per_app || {};
       for (const [source, key] of [['is_advanced_settings_enabled', 'advanced'], ['perf_overlay_level', 'overlay']])
@@ -94,11 +98,19 @@
       for (const [source, key] of [['split_scaling_filter', 'filter'], ['split_scaling_scaler', 'scaler'], ['fsr_sharpness', 'sharpness']])
         if (app[source] !== undefined) fields[key] = app[source];
       if (delta.reset_to_default) fields.reset = true;
-      if (!Object.keys(fields).length) return update(value);
+      if (!Object.keys(fields).length) return update?.(value);
       return call('frame-settings', fields)
         .then(value => { state = value; emit(); });
     };
   }
+  installPerf();
+  globalThis.__stearlightFramePerf = (stateType, updateType) => {
+    State = stateType;
+    Update = updateType;
+    installPerf();
+    if (state) emit();
+    else call('status').then(value => globalThis.__stearlightFrameMenusStatus(value.frame)).catch(console.warn);
+  };
   const apps = globalThis.SteamClient?.Apps;
   if (apps) {
     const scan = apps.ScanForInstalledNonSteamApps.bind(apps), launch = apps.LaunchNonSteamApp.bind(apps);

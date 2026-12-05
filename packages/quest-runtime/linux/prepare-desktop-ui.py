@@ -26,6 +26,23 @@ def vite_bridge(data):
     return data.replace(store, store.replace(b'{', b'{globalThis.__stearlightSystemInfo?.(this);', 1))
 
 
+def vite_performance(data):
+    hook = b'globalThis.__stearlightFramePerf?.('
+    if hook in data:
+        return data
+    # Vite puts the protobuf classes in the same scope as the store. Its
+    # start-up code never exposes them through the Webpack module hooks.
+    store = re.compile(
+        rb'var [\w$]+=class e\{(?=[^;]*;[^;]*SystemPerfStore=)'
+        rb'.{0,1800}?OnStateChanged\([\w$]+\)\{let [\w$]+=(?P<state>[\w$]+)\.deserializeBinary\('
+        rb'.{0,220}?CreateSettingsUpdateRequest\([\w$]+=null\)\{.{0,100}?let [\w$]+=new (?P<update>[\w$]+);')
+    matches = list(store.finditer(data))
+    if len(matches) != 1:
+        return data
+    match = matches[0]
+    return data[:match.start()] + hook + match['state'] + b',' + match['update'] + b');' + data[match.start():]
+
+
 def write_bundle(path, data):
     temporary = path.with_suffix('.desktop-next')
     temporary.write_bytes(data)
@@ -45,18 +62,21 @@ begin = b'/* STEARLIGHT_DESKTOP_BEGIN */\n'
 end = b'/* STEARLIGHT_DESKTOP_END */\n'
 library = next((root / name for name in ['steamui/sp.js', 'steamui/library.js']
                 if (root / name).is_file() and b'SteamOSManager.SetUserPassword#1' in (root / name).read_bytes()), None)
-if library is None:
-    print('Stearlight desktop adapter: unrecognized Steam client; keeping its interface', file=sys.stderr)
-    sys.exit(0)
-data = library.read_bytes()
-if data.startswith(begin):
-    data = data.split(end, 1)[1]
-data = enable_playspace_icon(enable_window_icons(enable_performance_tab(data.decode()))).encode()
 bridge = '\n'.join(Path('/opt/quest', name).read_text() for name in
                    ('desktop-ui-bridge.js', 'frame-menu-bridge.js'))
 bridge = bridge.replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token.read_text().strip())).encode()
 prefix = begin + bridge + b'\n' + end
-write_bundle(library, prefix + data)
+
+
+def patch_menus(data):
+    return enable_playspace_icon(enable_window_icons(enable_performance_tab(data.decode()))).encode()
+
+
+if library is not None:
+    data = library.read_bytes()
+    if data.startswith(begin):
+        data = data.split(end, 1)[1]
+    write_bundle(library, prefix + patch_menus(data))
 
 # The newer library entry imports the dashboard from a separate bundle.
 # Read its import instead of pinning the bundle name to a Steam update.
@@ -69,9 +89,11 @@ if entry.is_file() and entry != library:
             continue
         original = dock.read_bytes()
         native = original.split(end, 1)[1] if original.startswith(begin) else original
-        updated = enable_playspace_icon(native.decode()).encode()
+        updated = patch_menus(native)
         vite = vite_bridge(updated)
         if vite is not None:
-            updated = prefix + vite
+            updated = prefix + vite_performance(vite)
+        elif original.startswith(begin):
+            continue
         if updated != original:
             write_bundle(dock, updated)
