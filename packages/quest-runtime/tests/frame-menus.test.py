@@ -263,13 +263,15 @@ class FrameMenusTests(unittest.TestCase):
             self.frame.call('focus-window', {'window_id': window['window_id']})
 
     def test_only_the_native_performance_tab_gate_changes(self):
-        gate = '(!pr||(0,Mt.j3)(!0).IN_GAMESCOPE)&&X'
-        source = gate + ';tab("#QuickAccess_Tab_Perf_Title");other.IN_GAMESCOPE'
-        result = menus.enable_performance_tab(source)
-        self.assertIn('IN_GAMESCOPE||(0,Mt.j3)(!0).ON_FRAME', result)
-        self.assertTrue(result.endswith('other.IN_GAMESCOPE'))
-        self.assertEqual(menus.enable_performance_tab(result), result)
-        self.assertEqual(menus.enable_performance_tab(gate), gate)
+        for config in ('(0,Mt.j3)(!0)', 'Ct(!0)', 'N.TS'):
+            with self.subTest(config=config):
+                gate = f'(!pr||{config}.IN_GAMESCOPE)&&X'
+                source = gate + ';tab("#QuickAccess_Tab_Perf_Title");other.IN_GAMESCOPE'
+                result = menus.enable_performance_tab(source)
+                self.assertIn(f'IN_GAMESCOPE||{config}.ON_FRAME', result)
+                self.assertTrue(result.endswith('other.IN_GAMESCOPE'))
+                self.assertEqual(menus.enable_performance_tab(result), result)
+                self.assertEqual(menus.enable_performance_tab(gate), gate)
 
     def test_frame_playspace_artwork_preserves_native_action_and_other_icons(self):
         mapping = 'case f.YZ.BZ:return(0,e.jsx)(V.Recenter,{});case f.YZ.yD:return(0,e.jsx)(V.Playspace,{})'

@@ -18,10 +18,10 @@ import threading
 import time
 import urllib.request
 import urllib.parse
+from steam_os_update_catalog import APPROVED, approved_pending, is_newer
 
 QUEST = Path('/opt/quest')
 CACHE = Path('/home/stearlight/.cache/stearlight/os-update')
-META = 'https://holo-atomupd.steamos.cloud/meta/holo/steamos/aarch64/vr/'
 IMAGES = 'https://holo-images.steamos.cloud/'
 CA_HASH = '1d6e246961284ee152cce21e5197a2a0f03dc2fbc0f66a66566850b77714100d'
 DEV_CA_HASH = 'f42090ff488c7e39b50ed35841e991fc685b3c911ab66cf0e093c9e0c0648ec2'
@@ -74,23 +74,7 @@ def fetch(url):
 
 
 def candidate(channel):
-    data = json.loads(fetch(META + channel + '.json'))
-    candidates = data.get('minor', {}).get('candidates', [])
-    valid = []
-    for item in candidates:
-        image = item.get('image', {})
-        if (image.get('arch'), image.get('product'), image.get('variant')) != ('aarch64', 'steamos', 'vr'):
-            continue
-        if not re.fullmatch(r'\d{8}\.\d+', image.get('buildid', '')):
-            continue
-        for key in ('update_path', 'chunks_store_path'):
-            value = item.get(key, '')
-            if not value.startswith('vr/') or '..' in value.split('/') or not re.fullmatch(r'[a-zA-Z0-9_./-]+', value):
-                raise ValueError('Invalid Valve image path')
-        valid.append(item)
-    if not valid:
-        raise ValueError('Valve returned no compatible Frame OS image')
-    return max(valid, key=lambda item: tuple(map(int, item['image']['buildid'].split('.'))))
+    return APPROVED.get(channel)
 
 
 def tool(name, *arguments):
@@ -117,6 +101,8 @@ def trusted_certificates(channel):
 
 def verified_bundle(item, channel='stable'):
     bundle = fetch(IMAGES + item['update_path'])
+    if hashlib.sha256(bundle).hexdigest() != item['bundle_sha256']:
+        raise ValueError('SteamOS bundle differs from the approved release')
     if len(bundle) < 8:
         raise ValueError('Truncated SteamOS bundle')
     size = struct.unpack('>Q', bundle[-8:])[0]
@@ -291,6 +277,8 @@ def restore_executables(runtime):
 
 
 def stage(item, channel='stable'):
+    if item is None or item != candidate(channel) or not is_newer(item['image'], CACHE):
+        raise ValueError('SteamOS build is not an approved upgrade')
     progress('Verifying SteamOS update', 'Checking Valve signature')
     index, size, digest = verified_bundle(item, channel)
     image = reconstruct(index, size, digest, item['chunks_store_path'])
@@ -300,7 +288,12 @@ def stage(item, channel='stable'):
     extracted.mkdir()
     # Android owns all extracted files. Do not restore Valve's Unix owners.
     progress('Installing SteamOS update', 'Extracting the Steam Frame runtime')
-    tool('btrfs', 'restore', '-S', '--path-regex', '^/(|opt(|/steamvr(|/.*)))$', image, extracted)
+    restore = (
+        r'^/(|opt(|/steamvr(|/.*))|usr(|/lib(|/libVkLayer_VALVE_fdm_injection\.so)'
+        r'|/share(|/vulkan(|/explicit_layer\.d(|/VkLayer_VALVE_fdm_injection\.json))'
+        r'|/openxr(|/1(|/api_layers(|/implicit\.d(|/XrApiLayer_VALVE_fdm_injection\.json)))))))$'
+    )
+    tool('btrfs', 'restore', '-S', '--path-regex', restore, image, extracted)
     runtime = extracted / 'opt/steamvr'
     restore_executables(runtime)
     for name in ('vrserver', 'vrstartup', 'vrcompositor', 'vrdashboard', 'vrclient.so'):
@@ -312,8 +305,10 @@ def stage(item, channel='stable'):
     progress('Preparing SteamOS update', 'Keeping Quest tracking, audio and graphics adapters')
     environment = {**os.environ, 'STEARLIGHT_STEAMVR_ROOT': str(runtime)}
     subprocess.run(['/usr/bin/python3', str(QUEST / 'prepare-os-runtime.py'), str(runtime)], env=environment, check=True)
+    subprocess.run(['/usr/bin/python3', str(QUEST / 'stage-fixed-foveation.py'), str(extracted), str(runtime)], check=True)
     for script in ('prepare-vrclient.sh', 'prepare-frame-controls.sh'):
         subprocess.run(['/bin/sh', str(QUEST / script)], env=environment, check=True)
+    subprocess.run(['/usr/bin/python3', str(QUEST / 'optimize-streaming-shaders.py'), str(runtime)], check=True)
     pending = Path('/opt/steamvr.next')
     if pending.exists():
         shutil.rmtree(pending)
@@ -334,34 +329,21 @@ def main(arguments):
     if not choice.exists():
         choice = Path('/opt/steam/package/stearlight-channel')
     channel = 'beta' if choice.exists() and choice.read_text().strip() == 'beta' else 'stable'
+    checking = 'check' in arguments
     with (CACHE / 'lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if 'check' in arguments:
-                # Steam checks again while an installation is running. Report
-                # its candidate without failing or overwriting live progress.
-                if (CACHE / 'pending.json').exists():
-                    return 8
-                available = CACHE / 'available.json'
-                cached = json.loads(available.read_text()) if available.exists() else {}
-                item = cached['candidate'] if cached.get('channel') == channel else candidate(channel)
-                installed = CACHE / 'installed.json'
-                if installed.exists() and json.loads(installed.read_text())['buildid'] == item['image']['buildid']:
-                    return 7
-                print(item['image']['buildid'])
-                return 0
-            # Coalesce another install request with the running one. Once it
-            # finishes, the pending/installed checks below avoid a second copy.
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        if (CACHE / 'pending.json').exists():
-            return 8 if 'check' in arguments else 0
+            if not checking:
+                # Checks only read the catalog and atomic status files. A
+                # second installer must wait for the pending result.
+                fcntl.flock(lock, fcntl.LOCK_EX)
+        if approved_pending(CACHE):
+            return 8 if checking else 0
         item = candidate(channel)
-        installed = CACHE / 'installed.json'
-        if installed.exists() and json.loads(installed.read_text())['buildid'] == item['image']['buildid']:
+        if item is None or not is_newer(item['image'], CACHE):
             return 7
-        atomic_json(CACHE / 'available.json', {'channel': channel, 'candidate': item})
-        if 'check' in arguments:
+        if checking:
             print(item['image']['buildid'])
         else:
             reclaim_previous()

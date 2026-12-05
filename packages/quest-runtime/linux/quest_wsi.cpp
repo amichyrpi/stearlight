@@ -32,6 +32,7 @@
 #include "quest_bridge.h"
 #include "display-pulse.h"
 #include "render_view_tracker.h"
+#include "standing_origin.h"
 #include "video_image_layout.h"
 
 namespace {
@@ -55,7 +56,7 @@ std::mutex roomLock;
 std::unordered_map<VkShaderModule,RoomShader> roomShaders;
 std::unordered_map<VkPipeline,RoomPipeline> roomPipelines;
 std::unordered_map<VkCommandBuffer,RoomCommand> roomBackgroundCommands;
-std::atomic<bool> roomViewMode{false},roomViewReady{false};
+std::atomic<bool> roomViewMode{false},roomViewReady{false},streamRoomViewKeyed{false};
 std::atomic<uint64_t> displayPeriodNs{1000000000ull/72};
 void init(){if(realGet)return;if(program_invocation_short_name&&(!strcmp(program_invocation_short_name,"vrcompositor")||!strcmp(program_invocation_short_name,"vrcompositor.bin")))prctl(PR_SET_NAME,"vrcompositor",0,0,0);void* lib=dlopen("/opt/quest/libvulkan_freedreno.so",RTLD_NOW|RTLD_LOCAL);if(!lib){fprintf(stderr,"Quest Turnip: %s\n",dlerror());abort();}realGet=(PFN_vkGetInstanceProcAddr)dlsym(lib,"vk_icdGetInstanceProcAddr");auto negotiate=(VkResult(*)(uint32_t*))dlsym(lib,"vk_icdNegotiateLoaderICDInterfaceVersion");uint32_t version=5;if(negotiate)negotiate(&version);}
 template<class T>T instanceFunction(const char* name){init();return reinterpret_cast<T>(realGet(activeInstance,name));}
@@ -113,9 +114,28 @@ struct Swapchain {
   return VK_SUCCESS;
  }
  const QuestTracking* tracking=nullptr;QuestGpuPresent inputPoses[QUEST_GPU_BUFFERS]{};
+ const quest::StandingOriginState* standingOrigin=nullptr;
+ quest::StandingOrigin stageOrigin;
+ uint64_t nextOriginMap=0;
+ uint32_t originSequence=0,reportedOriginSequence=0;
  bool reportedRenderViews=false;
  std::chrono::steady_clock::time_point acquired[QUEST_GPU_BUFFERS]{},reportSince=std::chrono::steady_clock::now();
  double cpuMs=0,gpuMs=0,displayMs=0;uint32_t reportFrames=0;
+ void updateStandingOrigin(){
+  if(!standingOrigin){
+   auto now=quest_share_now();if(now<nextOriginMap)return;
+   nextOriginMap=now+100000000;
+   standingOrigin=quest::mapStandingOrigin(false);
+   if(!standingOrigin)return;
+  }
+  auto sequence=__atomic_load_n(&standingOrigin->sequence,__ATOMIC_ACQUIRE);
+  if((sequence&1)||sequence==originSequence)return;
+  auto sample=standingOrigin->transform;
+  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  if(sequence==__atomic_load_n(&standingOrigin->sequence,__ATOMIC_ACQUIRE)){
+   stageOrigin=sample;originSequence=sequence;
+  }
+ }
  void sampleInputPose(uint32_t slot){
   inputPoses[slot]={};
   if(!tracking){
@@ -235,7 +255,7 @@ struct Swapchain {
   if(!mirrorReport)mirrorReport=now;
   if(now-mirrorReport>=5000000000ull){fprintf(stderr,"Quest sharing mirror: %.2f ms/capture, %.1f fps\n",mirrorCopyNs/1e6/mirrorCaptures,mirrorCaptures*1e9/(now-mirrorReport));mirrorReport=now;mirrorCopyNs=0;mirrorCaptures=0;}
  }
- ~Swapchain(){if(mirror)munmap(mirror,sizeof(*mirror));if(tracking)munmap(const_cast<QuestTracking*>(tracking),sizeof(QuestTracking));if(releaseFence)D(vkDestroyFence)(device,releaseFence,nullptr);if(pool)D(vkDestroyCommandPool)(device,pool,nullptr);if(socket>=0)close(socket);for(int i=0;i<QUEST_GPU_BUFFERS;i++){if(mirrorPixels[i])D(vkUnmapMemory)(device,memory[i]);if(images[i])D(vkDestroyImage)(device,images[i],nullptr);if(memory[i])D(vkFreeMemory)(device,memory[i],nullptr);}}
+ ~Swapchain(){if(mirror)munmap(mirror,sizeof(*mirror));if(tracking)munmap(const_cast<QuestTracking*>(tracking),sizeof(QuestTracking));if(standingOrigin)munmap(const_cast<quest::StandingOriginState*>(standingOrigin),sizeof(*standingOrigin));if(releaseFence)D(vkDestroyFence)(device,releaseFence,nullptr);if(pool)D(vkDestroyCommandPool)(device,pool,nullptr);if(socket>=0)close(socket);for(int i=0;i<QUEST_GPU_BUFFERS;i++){if(mirrorPixels[i])D(vkUnmapMemory)(device,memory[i]);if(images[i])D(vkDestroyImage)(device,images[i],nullptr);if(memory[i])D(vkFreeMemory)(device,memory[i],nullptr);}}
  VkResult initializeCapture(VkDevice value,const VkSwapchainCreateInfoKHR* info){
   device=value;queueFamily=activeQueueFamily;imageFormat=info->imageFormat;offscreen=true;
   VkPhysicalDeviceMemoryProperties properties{};I(vkGetPhysicalDeviceMemoryProperties)(activePhysical,&properties);
@@ -308,6 +328,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroySwapchainKHR(VkDevice,VkSwapchainKHR swap,co
 VKAPI_ATTR VkResult VKAPI_CALL vkGetSwapchainImagesKHR(VkDevice,VkSwapchainKHR handle,uint32_t* count,VkImage* images){auto swap=object<Swapchain>(handle);if(!images){*count=QUEST_GPU_BUFFERS;return VK_SUCCESS;}uint32_t n=std::min(*count,(uint32_t)QUEST_GPU_BUFFERS);memcpy(images,swap->images,n*sizeof(VkImage));*count=n;return n<QUEST_GPU_BUFFERS?VK_INCOMPLETE:VK_SUCCESS;}
 VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice device,VkSwapchainKHR handle,uint64_t timeout,VkSemaphore semaphore,VkFence fence,uint32_t* index){
  roomViewMode=roomViewReady&&access("/run/stearlight/quest/passthrough.enabled",F_OK)==0;
+ streamRoomViewKeyed=roomViewMode&&access("/run/stearlight/quest/passthrough.stream-keyed",F_OK)==0;
  auto swap=object<Swapchain>(handle);std::unique_lock<std::mutex> guard(swap->lock);
  if(swap->offscreen)*index=swap->next++%QUEST_GPU_BUFFERS;
  else{
@@ -372,8 +393,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPresentIn
    swap->publishMirror(slot,mirrorCopied);
    swap->released[slot]=true;QuestGpuPresent present=swap->inputPoses[slot];
    if(cameraViews.complete()){
-    memcpy(present.views,cameraViews.views,sizeof(present.views));if(!present.pose_sequence)present.pose_sequence=1;
-    if(!swap->reportedRenderViews){fprintf(stderr,"QUEST_RENDERED_VIEWS_READY: presentation uses Frame's submitted eye cameras\n");swap->reportedRenderViews=true;}
+    swap->updateStandingOrigin();
+    auto space=quest::inStage(swap->stageOrigin,cameraViews.views,present);
+    if(space!=quest::StageViews::Fallback&&!swap->reportedRenderViews){
+     fprintf(stderr,"QUEST_RENDERED_VIEWS_READY: presentation uses Frame's submitted eye cameras\n");
+     swap->reportedRenderViews=true;
+    }
+    if(space==quest::StageViews::Converted&&swap->originSequence!=swap->reportedOriginSequence){
+     fprintf(stderr,"QUEST_STANDING_VIEWS_ALIGNED: sequence %u\n",swap->originSequence);
+     swap->reportedOriginSequence=swap->originSequence;
+    }
    }
    present.magic=QUEST_GPU_MAGIC;present.slot=slot;present.frame_id=++swap->frame;
    present.vk_format=static_cast<uint32_t>(swap->imageFormat);
@@ -498,7 +527,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateShaderModule(VkDevice device,const VkShad
  if(result==VK_SUCCESS&&!linear.empty())fprintf(stderr,"QUEST_PCVR_LINEAR_COLOR_READY\n");
  if(!isCompositor()||result!=VK_SUCCESS)return result;
  auto code=quest::roomViewShader(info->pCode,info->codeSize/4);RoomShader shader;
- shader.streamed=quest::pcvrSceneShader(info->pCode,info->codeSize/4);
+ // The color adapter also recognizes the newer NV12 and sharpening passes.
+ // They can paint the opaque PC scene over the camera just like the base pass.
+ shader.streamed=!linear.empty()||quest::pcvrSceneShader(info->pCode,info->codeSize/4);
  shader.background=quest::roomViewBackgroundShader(info->pCode,info->codeSize/4)||shader.streamed;
  if(shader.streamed)fprintf(stderr,"QUEST_ROOMVIEW_STREAM_SHADER_READY %zu words\n",info->codeSize/4);
  shader.stars=quest::roomViewStarShader(info->pCode,info->codeSize/4);
@@ -543,7 +574,23 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer command,const Vk
  }
  C(vkCmdBeginRenderPass)(command,&copy,contents);
 }
-bool hideRoomBackground(VkCommandBuffer command,bool starDraw=false){if(!roomViewMode)return false;std::lock_guard<std::mutex> guard(roomLock);auto found=roomBackgroundCommands.find(command);if(found!=roomBackgroundCommands.end()&&found->second.streamed){static bool reported=false;if(!reported){reported=true;fputs("QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN\n",stderr);}}return found!=roomBackgroundCommands.end()&&(found->second.background||(starDraw&&found->second.stars));}
+bool hideRoomBackground(VkCommandBuffer command,bool starDraw=false){
+ if(!roomViewMode)return false;
+ std::lock_guard<std::mutex> guard(roomLock);
+ auto found=roomBackgroundCommands.find(command);
+ if(found==roomBackgroundCommands.end())return false;
+ const auto& draw=found->second;
+ if(draw.streamed){
+  if(streamRoomViewKeyed){
+   static bool reportedKeyed=false;
+   if(!reportedKeyed){reportedKeyed=true;fputs("QUEST_ROOMVIEW_STREAM_SCENE_KEYED\n",stderr);}
+   return false;
+  }
+  static bool reportedHidden=false;
+  if(!reportedHidden){reportedHidden=true;fputs("QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN\n",stderr);}
+ }
+ return draw.background||(starDraw&&draw.stars);
+}
 VKAPI_ATTR void VKAPI_CALL vkCmdDraw(VkCommandBuffer command,uint32_t vertices,uint32_t instances,uint32_t firstVertex,uint32_t firstInstance){if(isCompositor())renderedViews.draw(command);if(!hideRoomBackground(command))C(vkCmdDraw)(command,vertices,instances,firstVertex,firstInstance);}
 VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexed(VkCommandBuffer command,uint32_t indices,uint32_t instances,uint32_t firstIndex,int32_t offset,uint32_t firstInstance){if(isCompositor())renderedViews.draw(command);if(!hideRoomBackground(command,quest::roomViewStarDraw(indices,instances,firstIndex,offset,firstInstance)))C(vkCmdDrawIndexed)(command,indices,instances,firstIndex,offset,firstInstance);}
 VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice device,VkCommandPool pool,uint32_t count,const VkCommandBuffer* commands){

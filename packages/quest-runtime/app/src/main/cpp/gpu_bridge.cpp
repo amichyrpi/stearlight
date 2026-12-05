@@ -10,6 +10,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <cstdio>
+#include <algorithm>
 #include <vector>
 #include <poll.h>
 #include <pthread.h>
@@ -48,7 +49,29 @@ void GpuBridge::initialize(EGLDisplay d,const std::string& directory,uint32_t wi
  LOG("Hardware sRGB presentation views: %d/%d",int(srgbTextures[0]!=0)+int(srgbTextures[1]!=0)+int(srgbTextures[2]!=0),QUEST_GPU_BUFFERS);
  const char* vertex=quest::presentationVertex;
  const char* fragment=quest::presentationFragment;
- GLuint vs=shader(GL_VERTEX_SHADER,vertex),fs=shader(GL_FRAGMENT_SHADER,fragment);program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);glDeleteShader(vs);glDeleteShader(fs);GLint linked;glGetProgramiv(program,GL_LINK_STATUS,&linked);if(!linked)throw std::runtime_error("GPU bridge program");eyeUniform=glGetUniformLocation(program,"eye");formatUniform=glGetUniformLocation(program,"format");alphaUniform=glGetUniformLocation(program,"preserveAlpha");decodeUniform=glGetUniformLocation(program,"decode");glGenVertexArrays(1,&vao);
+ GLuint vs=shader(GL_VERTEX_SHADER,vertex),fs=shader(GL_FRAGMENT_SHADER,fragment);
+ program=glCreateProgram();
+ glAttachShader(program,vs);
+ glAttachShader(program,fs);
+ glLinkProgram(program);
+ glDeleteShader(vs);
+ glDeleteShader(fs);
+ GLint linked=0;
+ glGetProgramiv(program,GL_LINK_STATUS,&linked);
+ if(!linked){
+  char log[1024]{};
+  glGetProgramInfoLog(program,sizeof(log),nullptr,log);
+  LOG("Presentation program link failed: %s",log);
+  throw std::runtime_error("GPU bridge program");
+ }
+ eyeUniform=glGetUniformLocation(program,"eye");
+ formatUniform=glGetUniformLocation(program,"format");
+ alphaUniform=glGetUniformLocation(program,"preserveAlpha");
+ decodeUniform=glGetUniformLocation(program,"decode");
+ cropUniform=glGetUniformLocation(program,"crop");
+ regionUniform=glGetUniformLocation(program,"region");
+ timingGraphUniform=glGetUniformLocation(program,"protectTimingGraph");
+ glGenVertexArrays(1,&vao);
  server=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_NONBLOCK|SOCK_CLOEXEC,0);sockaddr_un address{};address.sun_family=AF_UNIX;if(path.size()>=sizeof(address.sun_path))throw std::runtime_error("GPU socket path");strcpy(address.sun_path,path.c_str());unlink(path.c_str());if(server<0||bind(server,reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(server,1))throw std::runtime_error("GPU bridge socket");LOG("Android GPU bridge ready");
  // CPU-only receiver: the imported textures themselves are the presentation
  // sources. Linux keeps each slot leased until the last completed stereo read.
@@ -56,6 +79,33 @@ void GpuBridge::initialize(EGLDisplay d,const std::string& directory,uint32_t wi
  if(wakeFd<0)throw std::runtime_error("GPU release wakeup");
  glGenFramebuffers(1,&copyFramebuffer);
  glFinish();copyThread=std::thread([this]{receiveFrames();});
+}
+bool GpuBridge::initializeFoveation(GLsizei width,GLsizei height,GLsizei center,GLenum format){
+ surroundWidth=width/2;
+ surroundHeight=height/2;
+ focusSize=center;
+ glGenTextures(1,&regionTexture);
+ glBindTexture(GL_TEXTURE_2D,regionTexture);
+ glTexStorage2D(GL_TEXTURE_2D,1,format,surroundWidth+focusSize,std::max(surroundHeight,focusSize));
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+ glGenFramebuffers(1,&regionFramebuffer);
+ glBindFramebuffer(GL_FRAMEBUFFER,regionFramebuffer);
+ glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,regionTexture,0);
+ const bool complete=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+ glBindFramebuffer(GL_FRAMEBUFFER,0);
+ glBindTexture(GL_TEXTURE_2D,0);
+ if(!complete){
+  LOG("Angular foveation framebuffer unavailable");
+  glDeleteFramebuffers(1,&regionFramebuffer);regionFramebuffer=0;
+  glDeleteTextures(1,&regionTexture);regionTexture=0;
+  return false;
+ }
+ glUseProgram(program);
+ glUniform1i(glGetUniformLocation(program,"regions"),1);
+ glUniform2f(glGetUniformLocation(program,"surroundSize"),surroundWidth,surroundHeight);
+ glUniform1f(glGetUniformLocation(program,"focusSize"),focusSize);
+ return true;
 }
 void GpuBridge::receiveFrames(){
  pthread_setname_np(pthread_self(),"QuestGpuBridge");
@@ -125,7 +175,7 @@ void GpuBridge::capture(const QuestGpuPresent& present){
  auto output=fopen((directory+"/gpu-capture.rgba").c_str(),"wb");
  if(output){fwrite(&width,4,1,output);fwrite(&height,4,1,output);fwrite(&present.vk_format,4,1,output);fwrite(pixels.data(),1,pixels.size(),output);fclose(output);captureFrame.store(present.frame_id);LOG("Captured Linux GPU frame %llu format=%u",(unsigned long long)present.frame_id,present.vk_format);}
 }
-void GpuBridge::draw(int eye,bool preserveAlpha){if(!hasFrame)return;
+void GpuBridge::draw(int eye,bool preserveAlpha,const float* crop,bool timingGraph){if(!hasFrame)return;
  if(eye==0){
   auto now=std::chrono::steady_clock::now();
   if(now>=capturePollAt){
@@ -143,7 +193,33 @@ void GpuBridge::draw(int eye,bool preserveAlpha){if(!hasFrame)return;
  GLuint source=encoded?srgbTextures[framePose.slot]:0;
  bool hardware=source!=0;
  if(!source)source=history;
- glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glUseProgram(program);glUniform1i(decodeUniform,encoded&&!hardware);glUniform1i(eyeUniform,eye);glUniform1i(formatUniform,frameFormat);glUniform1i(alphaUniform,preserveAlpha);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
+ glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glUseProgram(program);
+ glUniform1i(decodeUniform,encoded&&!hardware);
+ glUniform1i(eyeUniform,eye);glUniform1i(formatUniform,frameFormat);glUniform1i(alphaUniform,preserveAlpha);
+ glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);glBindVertexArray(vao);
+ glUniform1i(regionUniform,0);
+ if(crop&&regionFramebuffer){
+  // Resolve both tangent-space regions into a single eye before reprojection.
+  GLint target=0,viewport[4];
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&target);
+  glGetIntegerv(GL_VIEWPORT,viewport);
+  glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER,regionFramebuffer);
+  glViewport(0,0,surroundWidth,surroundHeight);
+  glDrawArrays(GL_TRIANGLES,0,3);
+  glViewport(surroundWidth,0,focusSize,focusSize);
+  glUniform4fv(cropUniform,1,crop);
+  glUniform1i(regionUniform,1);
+  glDrawArrays(GL_TRIANGLES,0,3);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);
+  glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+  glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,regionTexture);
+  glActiveTexture(GL_TEXTURE0);
+  glUniform1i(timingGraphUniform,timingGraph);
+  glUniform1i(regionUniform,2);
+ }
+ glDrawArrays(GL_TRIANGLES,0,3);
  // Pair the Linux capture with the actual right-eye image after conversion,
  // before OpenXR accepts it. Only an explicit one-shot request reads pixels.
  if(eye!=1||!pairedCapture)return;
@@ -151,7 +227,7 @@ void GpuBridge::draw(int eye,bool preserveAlpha){if(!hasFrame)return;
  if(access(request.c_str(),F_OK)!=0||captureFrame.load()!=frameId)return;unlink(request.c_str());pairedCapture=false;
  GLint viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);uint32_t width=viewport[2],height=viewport[3],format=43;
  std::vector<unsigned char> pixels(static_cast<size_t>(width)*height*4);
- glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+ glReadPixels(viewport[0],viewport[1],width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
  if(FILE* output=fopen((directory+"/xr-eye-capture.rgba").c_str(),"wb")){
   fwrite(&width,4,1,output);fwrite(&height,4,1,output);fwrite(&format,4,1,output);
   fwrite(pixels.data(),1,pixels.size(),output);fclose(output);LOG("Captured OpenXR right eye for Linux frame %llu",(unsigned long long)frameId);
@@ -169,6 +245,8 @@ void GpuBridge::shutdown(){
  if(server>=0){close(server);server=-1;}if(!path.empty())unlink(path.c_str());
  if(wakeFd>=0){close(wakeFd);wakeFd=-1;}
  if(copyFramebuffer)glDeleteFramebuffers(1,&copyFramebuffer);
+ if(regionFramebuffer)glDeleteFramebuffers(1,&regionFramebuffer);
+ if(regionTexture)glDeleteTextures(1,&regionTexture);
  auto destroyImage=reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
  for(int i=0;i<QUEST_GPU_BUFFERS;i++){if(srgbImages[i]&&destroyImage)destroyImage(display,srgbImages[i]);if(images[i]&&destroyImage)destroyImage(display,images[i]);if(dmaFds[i]>=0)close(dmaFds[i]);if(buffers[i])AHardwareBuffer_release(buffers[i]);}
  glDeleteTextures(QUEST_GPU_BUFFERS,srgbTextures);glDeleteTextures(QUEST_GPU_BUFFERS,textures);

@@ -35,6 +35,7 @@ for component in bin/linuxarm64 bin/vrwebhelper/linuxarm64 bin/vrenv.sh resource
   mkdir -p "$runtime/$(dirname "$component")"
   cp -a "$frame/opt/steamvr/$component" "$runtime/$(dirname "$component")/"
 done
+python3 "$repo/packages/quest-runtime/linux/stage-fixed-foveation.py" "$frame" "$runtime"
 if [ -f "$frame/opt/steamvr/.disable-steamvr-health-check" ]; then
   cp -a "$frame/opt/steamvr/.disable-steamvr-health-check" "$runtime/"
 fi

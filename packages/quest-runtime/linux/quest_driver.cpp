@@ -68,6 +68,9 @@ class Headset final:public Device,public vr::IVRDisplayComponent {
  // per-application haptics switch and strength slider. SteamVR owns the
  // settings and supplies the resulting amplitude in its haptic events.
  static constexpr auto supportsHapticsSettings = static_cast<vr::ETrackedDeviceProperty>(2136);
+ // Prop_Hmd_AppPreferencesSectionName_String is newer than our OpenVR SDK.
+ // SteamVR uses it to select a section in vrpreferences.json.
+ static constexpr auto appPreferencesSection = static_cast<vr::ETrackedDeviceProperty>(2120);
  vr::VRInputComponentHandle_t proximity=0;std::chrono::steady_clock::time_point lastBattery{};int lastBatteryPercent=-2;bool lastCharging=false;
  bool haveProximity=false,lastProximity=false,haveEyes=false,haveProjection=false,havePlaySpace=false;float lastRate=0,lastIpd=-1;vr::HmdMatrix34_t lastEyes[2]{};float lastFov[2][4]{};
 public:
@@ -76,6 +79,7 @@ public:
   havePlaySpace=false;
   base(id,hmdSerial.c_str(),quest::headsetName(headset));auto* p=vr::VRProperties();bool camera=access("/run/stearlight/quest/passthrough.supported",F_OK)==0;p->SetBoolProperty(properties,vr::Prop_Hmd_SupportsRoomViewDirect_Bool,camera);p->SetBoolProperty(properties,vr::Prop_HasCamera_Bool,camera);p->SetInt32Property(properties,vr::Prop_NumCameras_Int32,camera?1:0);p->SetStringProperty(properties,vr::Prop_RenderModelName_String,"generic_hmd");p->SetStringProperty(properties,vr::Prop_ResourceRoot_String,"stearlight-quest");p->SetStringProperty(properties,vr::Prop_AdditionalDeviceSettingsPath_String,"{stearlight-quest}/frame_hmd_additional.vrsettings");p->SetStringProperty(properties,vr::Prop_RegisteredDeviceType_String,(std::string("stearlight-quest/")+quest::headsetId(headset)).c_str());p->SetInt32Property(properties,vr::Prop_HmdTrackingStyle_Int32,vr::HmdTrackingStyle_InsideOutCameras);p->SetFloatProperty(properties,vr::Prop_DisplayFrequency_Float,state.refresh_hz);p->SetFloatProperty(properties,vr::Prop_SecondsFromVsyncToPhotons_Float,0);p->SetBoolProperty(properties,vr::Prop_IsOnDesktop_Bool,true);p->SetBoolProperty(properties,vr::Prop_HasDisplayComponent_Bool,true);p->SetBoolProperty(properties,vr::Prop_HasDriverDirectModeComponent_Bool,false);p->SetBoolProperty(properties,vr::Prop_HasVirtualDisplayComponent_Bool,false);p->SetBoolProperty(properties,vr::Prop_ContainsProximitySensor_Bool,true);p->SetInt32Property(properties,vr::Prop_ExpectedControllerCount_Int32,2);vr::VRDriverInput()->CreateBooleanComponent(properties,"/proximity",&proximity);
   p->SetBoolProperty(properties,supportsHapticsSettings,true);
+  p->SetStringProperty(properties,appPreferencesSection,"stearlight_quest");
   frame();return vr::VRInitError_None;
  }
  void* GetComponent(const char* version)override{return version&&!strcmp(version,vr::IVRDisplayComponent_Version)?static_cast<vr::IVRDisplayComponent*>(this):nullptr;}

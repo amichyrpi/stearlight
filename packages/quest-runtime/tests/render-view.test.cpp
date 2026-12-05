@@ -1,4 +1,5 @@
 #include "../linux/render_view.h"
+#include "../linux/standing_origin.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -18,5 +19,33 @@ int main(){
   near(std::tan(out.fov[0]),l);near(std::tan(out.fov[1]),rr);near(std::tan(out.fov[2]),u);near(std::tan(out.fov[3]),d);
   auto original=out;data[16]=std::numeric_limits<float>::quiet_NaN();assert(!quest::renderView(data,out));assert(!memcmp(&out,&original,sizeof(out)));
  }
+ // A standing reset moves the virtual origin to a headset off-center in
+ // Guardian. Reprojection must still use that headset's physical eye poses.
+ float rawToStanding[3][4]={{0,0,1,-2},{0,1,0,0},{-1,0,0,1}};
+ quest::StandingOrigin origin;
+ assert(quest::standingToStage(rawToStanding,origin));
+ QuestGpuView standing[2]={{{-.032f,1.6f,0},{0,0,0,1},{-1,1,1,-1}},
+                            {{.032f,1.6f,0},{0,0,0,1},{-1,1,1,-1}}};
+ QuestGpuPresent raw{};
+ raw.pose_sequence=2;
+ for(int i=0;i<2;i++){
+  raw.views[i]=standing[i];
+  raw.views[i].position[0]=1;
+  raw.views[i].position[2]=2+standing[i].position[0];
+  raw.views[i].orientation[1]=-std::sqrt(.5f);
+  raw.views[i].orientation[3]=std::sqrt(.5f);
+ }
+ auto frame=raw;
+ assert(quest::inStage(quest::StandingOrigin{},standing,frame)==quest::StageViews::Fallback);
+ assert(!memcmp(&frame,&raw,sizeof(frame)));
+ assert(quest::inStage(origin,standing,frame)==quest::StageViews::Converted);
+ for(int i=0;i<2;i++){
+  for(int j=0;j<3;j++)near(frame.views[i].position[j],raw.views[i].position[j]);
+  for(int j=0;j<4;j++)near(frame.views[i].orientation[j],raw.views[i].orientation[j]);
+  assert(!memcmp(frame.views[i].fov,raw.views[i].fov,sizeof(frame.views[i].fov)));
+ }
+ assert(quest::inStage(origin,raw.views,frame)==quest::StageViews::Raw);
+ rawToStanding[1][1]=-1;
+ assert(!quest::standingToStage(rawToStanding,origin));
  puts("Rendered camera matrices: stereo origins, asymmetric FOV, all quaternion branches and invalid-input preservation pass");
 }

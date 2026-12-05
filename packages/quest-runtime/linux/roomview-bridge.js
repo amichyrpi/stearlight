@@ -23,6 +23,23 @@
   if (!vr?.VRSettings || !vr.RegisterForRoomViewChangedEvents ||
       vr.__stearlightRoomViewBridge) return;
   vr.__stearlightRoomViewBridge = true;
+  const paths = vr.VRPathProperties;
+  const streamKey = "/vrlink/steamvr/chromakey_passthrough_client_pid";
+  if (paths?.RegisterForInt32PathPropertyChangedEvents) {
+    const publishStreamRoomView = pid => {
+      try {
+        vr.VRSettings.Set("stearlight_quest", "streamed_chroma_key", pid > 0);
+      } catch (error) {
+        console.warn("Quest streamed room-view bridge:", error);
+      }
+    };
+    try {
+      paths.RegisterForInt32PathPropertyChangedEvents(streamKey, publishStreamRoomView);
+      publishStreamRoomView(paths.GetInt32PathProperty?.(streamKey));
+    } catch (error) {
+      console.warn("Quest streamed room-view status unavailable:", error);
+    }
+  }
   const register = vr.RegisterForRoomViewChangedEvents.bind(vr);
   vr.RegisterForRoomViewChangedEvents = callback => register((showing, enabled) => {
     try {

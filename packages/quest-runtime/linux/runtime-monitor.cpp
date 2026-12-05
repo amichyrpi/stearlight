@@ -17,8 +17,27 @@
 #include "share-mirror.h"
 #include "performance-boost.h"
 #include "standable-window.h"
+#include "standing_origin.h"
 extern "C" int quest_services_run();
 extern "C" void quest_services_stop();
+class QuestStandingOrigin {
+    quest::StandingOriginState* shared = nullptr;
+public:
+    ~QuestStandingOrigin() { if (shared) munmap(shared,sizeof(*shared)); }
+    void update(vr::IVRSystem* system) {
+        if (!shared) shared=quest::mapStandingOrigin(true);
+        if (!shared) return;
+        auto raw=system->GetRawZeroPoseToStandingAbsoluteTrackingPose();
+        quest::StandingOrigin origin;
+        if (!quest::standingToStage(raw.m,origin)) return;
+        uint32_t sequence=__atomic_load_n(&shared->sequence,__ATOMIC_RELAXED);
+        if (sequence && !(sequence&1) && !memcmp(&shared->transform,&origin,sizeof(origin))) return;
+        sequence &= ~1u;
+        __atomic_exchange_n(&shared->sequence,sequence+1,__ATOMIC_ACQ_REL);
+        shared->transform=origin;
+        __atomic_store_n(&shared->sequence,sequence+2,__ATOMIC_RELEASE);
+    }
+};
 class QuestServices {
     std::thread worker;
 public:
@@ -216,8 +235,11 @@ int main(int argc, char** argv) {
     bool passthroughRequested = false;
     bool passthroughApplied = false;
     const char* passthrough = "/run/stearlight/quest/passthrough.enabled";
+    const char* streamRoomView = "/run/stearlight/quest/passthrough.stream-keyed";
     unlink(passthrough);
+    unlink(streamRoomView);
     auto* settings = vr::VRSettings();
+    settings->SetBool("stearlight_quest", "streamed_chroma_key", false);
     settings->SetBool("stearlight_quest", "passthrough_enabled", false);
     if (access("/run/stearlight/quest/passthrough.supported", F_OK) == 0) {
         settings->SetBool("camera", "enableCamera", true);
@@ -234,6 +256,7 @@ int main(int argc, char** argv) {
     bool failed = false, desktopShown = false, desktopWasActive = false, remoteMode = false;
     std::string previousCameraStyle;
     std::chrono::steady_clock::time_point cameraPollAt{};
+    QuestStandingOrigin standingOrigin;
     while (!stopping) {
         std::ifstream desktopRequest("/run/stearlight/quest/desktop-mode.active");
         std::string desktopKind;std::getline(desktopRequest,desktopKind);
@@ -265,6 +288,10 @@ int main(int argc, char** argv) {
             if (event.eventType == vr::VREvent_ProcessConnected) quest_request_loading_boost();
             if (event.eventType == vr::VREvent_CameraSettingsHaveChanged ||
                 event.eventType == vr::VREvent_OtherSectionSettingChanged) cameraPollAt = {};
+            if (event.eventType == vr::VREvent_StandingZeroPoseReset ||
+                event.eventType == vr::VREvent_ChaperoneUniverseHasChanged ||
+                event.eventType == vr::VREvent_ChaperoneRoomSetupCommitted)
+                standingOrigin.update(system);
             if (event.eventType == vr::VREvent_Quit) {
                 system->AcknowledgeQuit_Exiting();
                 stopping = 1;
@@ -275,7 +302,15 @@ int main(int argc, char** argv) {
         auto now = std::chrono::steady_clock::now();
         if (now >= cameraPollAt) {
             cameraPollAt = now + std::chrono::seconds(1);
+            standingOrigin.update(system);
             vr::EVRSettingsError settingError;
+            bool keyed = settings->GetBool("stearlight_quest", "streamed_chroma_key", &settingError);
+            if (keyed && settingError == vr::VRSettingsError_None) {
+                if (access(streamRoomView, F_OK) != 0)
+                    if (FILE* marker = std::fopen(streamRoomView, "w")) std::fclose(marker);
+            } else {
+                unlink(streamRoomView);
+            }
             auto cameraValue=[&](const char* name,float fallback){vr::EVRSettingsError error;float value=settings->GetFloat("camera",name,&error);return error==vr::VRSettingsError_None?value:fallback;};
             auto cameraInteger=[&](const char* name,int fallback){vr::EVRSettingsError error;int value=settings->GetInt32("camera",name,&error);return error==vr::VRSettingsError_None?value:fallback;};
             std::ostringstream cameraStyle;
@@ -429,6 +464,7 @@ int main(int argc, char** argv) {
     standableWindow.close();
     vr::VR_Shutdown();
     unlink(passthrough);
+    unlink(streamRoomView);
     unlink(bootstrapperReady);
     unlink(ready);
     return failed ? 1 : 0;

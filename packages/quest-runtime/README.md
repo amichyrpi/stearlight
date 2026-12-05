@@ -170,9 +170,11 @@ The adapter checks the matching UI code and preserves unknown runtime versions.
 The Quest 2 and Touch Plus render models use Valve's `openxr_grip` component transform to
 convert tracked grip poses to the model origin for both hands.
 The driver supplies floor and seated origins from OpenXR's STAGE space,
-including its reported play-area rectangle. SteamVR's recenter action can
-update the seated origin; Horizon keeps its Guardian boundaries. Without this
-calibration, seated games such as VTOL VR receive invalid headset poses.
+including its reported play-area rectangle. SteamVR's recenter action updates
+its seated and standing origins. Stearlight converts rendered eye poses back
+to the Quest's tracking space for presentation. Horizon owns the Guardian
+boundary. Without this calibration, seated games such as VTOL VR receive
+invalid headset poses.
 VTOL VR has passed a local launch from Steam with the full standalone APK:
 its room tracks in the world, both controllers appear, and both triggers select
 menu buttons. Flight gameplay and sustained performance remain unverified.
@@ -513,6 +515,8 @@ The bundled SteamVR version comes from the Frame recovery image used to build
 the APK. Update it in Steam under **Settings → System** using the **OS Update
 Channel** and **Apply**. SteamOS Stable and Beta can ship different SteamVR
 versions. The separate Steam client channel only controls the Steam client.
+Stearlight offers only bundles approved in the APK's SteamOS update catalog.
+A channel with no approved upgrade reports that the system is up to date.
 When the OS update is ready, quit Stearlight from the Quest menu and reopen it
 to activate the new SteamVR runtime.
 
@@ -753,3 +757,23 @@ when loading or when the OpenXR session stops. Camera images stay in Quest's
 compositor and are not exposed to Linux.
 
 Bluetooth sign-in and sustained 120 Hz are not verified.
+
+## Headset regression benchmark
+
+Run the benchmark from the repository root with Stearlight installed and ADB
+connected.
+
+```sh
+python tests/quest-headset-benchmark.py --report quest-report.json --recenter-wait 75
+```
+
+The report records Desktop launch and return twice, the Performance settings
+round trip, foveation and timing graph state, and standalone launch checks for
+installed supported and playable titles. It checks the audio server before
+and after launching games. Turn your head and press Playspace
+when prompted to verify that the new origin reaches the renderer. Use
+`--features-only` to skip game launches. With a PCVR session active, use
+`--stream-seconds 20` to check decoding and Room View. Add `--linked-screen`
+while a linked PC screen is open to require SteamVR's native keyed
+composition. Select the opaque camera style for this test. The report lists
+checks that need visual, audio, or physical input separately.

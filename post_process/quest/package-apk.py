@@ -55,17 +55,20 @@ def verify(apk):
         if digest.hexdigest() != archive.read('assets/rootfs.sha256').decode('ascii').strip():
             raise ValueError('Rootfs content SHA-256 mismatch')
         required = {
-            'opt/quest/desktop-app-session.sh', 'opt/quest/desktop-icons/desktop.png',
+            'opt/quest/desktop-app-session.sh', 'opt/quest/desktop-headset.sh', 'opt/quest/desktop-xwayland.sh',
+            'opt/quest/desktop-icons/desktop.png',
             'opt/quest/libquest_steam_update_ui.so',
             'opt/stearlight-desktop/usr/share/pixmaps/steamos.png',
             'opt/frame-gamescope/bin/mangoapp',
             'opt/quest/libquest_mango_sensors.so',
             'opt/quest/start-session.sh', 'opt/quest/runtime-monitor', 'opt/quest/libquest_vulkan.so',
+            'opt/quest/headset-benchmark-probe',
             'opt/quest/libquest_socket.so', 'opt/quest/libquest_video.so', 'opt/quest/libquest_streaming_drm.so',
             'opt/quest/libquest_gamepad_aarch64.so', 'opt/quest/libquest_gamepad_x86_64.so',
             'opt/quest/libquest_audio_identity.so',
             'opt/quest/libquest_android_gamepad.so',
             'opt/quest/frame_menus.py', 'opt/quest/frame-menu-bridge.js', 'opt/quest/gamescope-perf.py',
+            'opt/quest/desktop-ui-bridge.js',
             'opt/quest/desktop-windows.js', 'opt/quest/desktop-run-app.sh',
             'opt/quest/renpy/7.5.3/lib/py2-linux-aarch64/python',
             'opt/quest/renpy/7.5.3/lib/py2-linux-aarch64/librenpython.so',
@@ -85,12 +88,27 @@ def verify(apk):
             'opt/stearlight-desktop/usr/bin/plasmashell', 'opt/stearlight-desktop/usr/bin/dolphin',
             'opt/stearlight-desktop/usr/bin/konsole', 'opt/stearlight-browser/usr/lib/chromium/chromium',
         }
+        recenter_components = {
+            'opt/quest/start-session.sh', 'opt/quest/runtime-monitor', 'opt/quest/libquest_vulkan.so',
+        }
         with archive.open('assets/quest-overlay.bin') as source, tarfile.open(fileobj=source, mode='r|gz') as overlay:
             for member in overlay:
                 name = member.name.removeprefix('./')
                 if name in required:
                     if not member.isfile() or not member.size:
                         raise ValueError('Empty or invalid runtime component: ' + name)
+                    if name in recenter_components:
+                        with overlay.extractfile(member) as component:
+                            if b'/run/stearlight/quest/standing-origin' not in component.read():
+                                raise ValueError('Quest runtime component lacks playspace recenter support: ' + name)
+                    if name == 'opt/quest/desktop-headset.sh':
+                        with overlay.extractfile(member) as launcher:
+                            if b'WLR_XWAYLAND=/opt/quest/desktop-xwayland.sh' not in launcher.read():
+                                raise ValueError('The headset desktop launcher is missing its Xwayland wrapper')
+                    if name == 'opt/quest/desktop-ui-bridge.js':
+                        with overlay.extractfile(member) as bridge:
+                            if b'globalThis.__stearlightDesktopInstall = install' not in bridge.read():
+                                raise ValueError('The Desktop API bridge is missing its Steam Vite entry point')
                     required.remove(name)
         if required:
             raise ValueError('Incomplete Quest runtime: ' + ', '.join(sorted(required)))

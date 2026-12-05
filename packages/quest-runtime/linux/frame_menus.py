@@ -33,7 +33,9 @@ def enable_performance_tab(source):
     # Scope the native QAM gate to its own module. Our Steam window is on
     # Xvfb while games/Plasma use Gamescope's OpenVR backend, so the global
     # IN_GAMESCOPE flag must retain its real value for other Steam features.
-    pattern = re.compile(r'\(![\w$]+\|\|(?P<config>\(0,[\w$]+\.[\w$]+\)\(!0\))\.IN_GAMESCOPE\)(?=&&)')
+    pattern = re.compile(
+        r'\(![\w$]+\|\|(?P<config>(?:\(0,[\w$]+\.[\w$]+\)\(!0\)|'
+        r'[\w$]+\(!0\)|[\w$]+\.[\w$]+))\.IN_GAMESCOPE\)(?=&&)')
     matches = [match for match in pattern.finditer(source)
                if '#QuickAccess_Tab_Perf_Title' in source[match.end():match.end() + 6000]]
     if len(matches) != 1:

@@ -334,18 +334,19 @@ def main():
         environment.update({
             "RENPY_RENDERER": "sw", "STEARLIGHT_RENPY_SOFTWARE": "1",
             "SDL_FRAMEBUFFER_ACCELERATION": "0", "SDL_VIDEO_X11_XRANDR": "0",
-            "SDL_VIDEODRIVER": "x11", "WLR_XWAYLAND": "/opt/quest/desktop-xwayland.sh",
+            "SDL_VIDEODRIVER": "x11",
         })
     if environment.get("STEARLIGHT_FEX_GAMESCOPE") != "1" and app:
         release_streaming_audio()
         environment["STEARLIGHT_FEX_GAMESCOPE"] = "1"
         environment["GLIBC_TUNABLES"] = "glibc.pthread.rseq=0"
         environment["XKB_CONFIG_ROOT"] = "/opt/frame-gamescope/share/X11/xkb"
+        environment["WLR_XWAYLAND"] = "/opt/quest/desktop-xwayland.sh"
         environment["PATH"] = "/opt/quest:" + environment["PATH"]
         environment.pop("MESA_VK_WSI_DEBUG", None)
         loader = "/opt/frame-gamescope/lib/ld-linux-aarch64.so.1"
         libraries = "/usr/lib/aarch64-linux-gnu/libpipewire-0.3.so.0"
-        preload = ["--preload", libraries]
+        preload = ["--preload", "/opt/quest/libquest_socket.so:" + libraries]
         # Keep local panels compact independently of the eye-buffer size.
         # Celeste's 320x180 artwork scales by three with fewer copy pixels.
         width, height = (960, 540) if environment.get("STEARLIGHT_QUEST_GAME_PROFILE", "1") != "0" else (1280, 720)
