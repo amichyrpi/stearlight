@@ -465,7 +465,14 @@ with open(sys.argv[2], "w") as log:
             self.assertEqual(settings.read_text(), "user choices")
 
     def test_vtol_preferences_preserve_an_existing_game_profile(self):
-        with tempfile.TemporaryDirectory() as folder:
+        read = Path.read_text
+
+        def quest2_profile(path, *args, **kwargs):
+            if path == Path('/run/stearlight/quest/headset-profile'):
+                return '1 quest2\n'
+            return read(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, 'read_text', quest2_profile):
             game = Path(folder)
             settings = game / "vrpreferences.json"
             launcher.prepare_vtol_preferences(game)

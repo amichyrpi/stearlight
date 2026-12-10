@@ -66,11 +66,16 @@ inline QuestGpuView viewInStage(const StandingOrigin& origin,const QuestGpuView&
  return result;
 }
 
-inline float viewDistance(const QuestGpuView& a,const QuestGpuView& b) {
- float distance=0,dot=0;
+inline float viewPositionDistance(const QuestGpuView& a,const QuestGpuView& b) {
+ float distance=0;
  for(int i=0;i<3;i++){float d=a.position[i]-b.position[i];distance+=d*d;}
+ return distance;
+}
+
+inline float viewDirectionDistance(const QuestGpuView& a,const QuestGpuView& b) {
+ float dot=0;
  for(int i=0;i<4;i++)dot+=a.orientation[i]*b.orientation[i];
- return distance+2.f*(1.f-std::min(1.f,std::fabs(dot)));
+ return 2.f*(1.f-std::min(1.f,std::fabs(dot)));
 }
 
 // A frame already in flight can use the previous origin. Compare both
@@ -81,12 +86,19 @@ inline StageViews inStage(const StandingOrigin& origin,const QuestGpuView (&view
  QuestGpuView corrected[]={viewInStage(origin,views[0]),viewInStage(origin,views[1])};
  StageViews source=StageViews::Converted;
  if(present.pose_sequence){
-  float raw=viewDistance(views[0],present.views[0])+viewDistance(views[1],present.views[1]);
-  float stage=viewDistance(corrected[0],present.views[0])+viewDistance(corrected[1],present.views[1]);
-  if(raw<=stage){corrected[0]=views[0];corrected[1]=views[1];stage=raw;source=StageViews::Raw;}
-  // Only a frame spanning an origin change can need the acquisition fallback.
-  // A fast turn with a stable origin must retain the actual rendered camera.
-  if(originChanged&&stage>.12f)return StageViews::Fallback;
+  constexpr float limit=.12f;
+  const float rawPosition=viewPositionDistance(views[0],present.views[0])+viewPositionDistance(views[1],present.views[1]);
+  const float stagePosition=viewPositionDistance(corrected[0],present.views[0])+viewPositionDistance(corrected[1],present.views[1]);
+  // A reset can move the camera before the origin publisher sees the event.
+  // A large position mismatch in both spaces is independent of head rotation.
+  if(rawPosition>limit&&stagePosition>limit)return StageViews::Fallback;
+  const float raw=rawPosition+viewDirectionDistance(views[0],present.views[0])+viewDirectionDistance(views[1],present.views[1]);
+  const float stage=stagePosition+viewDirectionDistance(corrected[0],present.views[0])+viewDirectionDistance(corrected[1],present.views[1]);
+  const bool useRaw=rawPosition<=limit&&(stagePosition>limit||raw<=stage);
+  // During a published transition, permit the acquisition fallback for an
+  // ambiguous frame. Preserve actual camera rotation during normal motion.
+  if(originChanged&&(useRaw?raw:stage)>limit)return StageViews::Fallback;
+  if(useRaw){corrected[0]=views[0];corrected[1]=views[1];source=StageViews::Raw;}
  }
  memcpy(present.views,corrected,sizeof(present.views));
  if(!present.pose_sequence)present.pose_sequence=1;

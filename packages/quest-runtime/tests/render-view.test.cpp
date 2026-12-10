@@ -38,8 +38,15 @@ int main(){
  auto frame=raw;
  assert(quest::inStage(quest::StandingOrigin{},standing,frame,true)==quest::StageViews::Fallback);
  assert(!memcmp(&frame,&raw,sizeof(frame)));
- assert(quest::inStage(quest::StandingOrigin{},standing,frame,false)==quest::StageViews::Raw);
- assert(!memcmp(frame.views,standing,sizeof(standing)));
+ // The compositor can apply the reset before the monitor publishes it.
+ assert(quest::inStage(quest::StandingOrigin{},standing,frame,false)==quest::StageViews::Fallback);
+ assert(!memcmp(&frame,&raw,sizeof(frame)));
+ // A fast turn about the same physical position must keep the rendered pose.
+ QuestGpuView turning[]={raw.views[0],raw.views[1]};
+ const float turned=std::atan2(raw.views[0].orientation[1],raw.views[0].orientation[3])+.3f;
+ for(auto& eye:turning){eye.orientation[1]=std::sin(turned);eye.orientation[3]=std::cos(turned);}
+ assert(quest::inStage(quest::StandingOrigin{},turning,frame,false)==quest::StageViews::Raw);
+ assert(!memcmp(frame.views,turning,sizeof(turning)));
  frame=raw;
  assert(quest::inStage(origin,standing,frame,true)==quest::StageViews::Converted);
  for(int i=0;i<2;i++){

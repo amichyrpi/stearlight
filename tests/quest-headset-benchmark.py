@@ -152,6 +152,10 @@ class Quest:
     def compositor_marker(self, marker):
         return self.shell("grep", "-Fxq", marker, *COMPOSITOR_LOGS).returncode == 0
 
+    def compositor_marker_count(self, marker):
+        return sum(int(line.rsplit(':', 1)[-1]) for line in
+                   self.shell("grep", "-Fxc", marker, *COMPOSITOR_LOGS).stdout.splitlines())
+
     def guest_json(self, *args):
         response = self.guest("/usr/bin/python3", *args)
         if response.returncode:
@@ -297,20 +301,37 @@ def check_stream(quest, seconds):
                   frames_observed=latest[0] - before, width=latest[1], height=latest[2])
 
 
+def restore_passthrough(quest, preference, previous_camera):
+    quest.probe("passthrough", preference)
+    if quest.passthrough_preference() != preference:
+        return False
+    # Room View can be requested while the session is hidden. In that case
+    # restoring the preference does not require the camera to become visible.
+    if preference == "on" and previous_camera == "inactive":
+        return True
+    expected = "active" if preference == "on" else "inactive"
+    return bool(wait_for(lambda: quest.read(STATE + "passthrough.status") == expected, 8))
+
+
 def check_stream_passthrough(quest, linked_screen):
     status = STATE + "passthrough.status"
-    if quest.read(status) not in ("active", "inactive"):
+    previous_camera = quest.read(status)
+    if previous_camera not in ("active", "inactive"):
         return result("blocked", "Passthrough is unavailable")
     prior = quest.passthrough_preference()
+    traces = {True: "QUEST_ROOMVIEW_STREAM_SCENE_KEYED", False: "QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN"}
+    active = composed = keyed = False
     try:
-        quest.probe("passthrough", "on")
-        active = wait_for(lambda: quest.read(status) == "active", 8)
-        keyed = quest.exists(STATE + "passthrough.stream-keyed")
-        trace = "QUEST_ROOMVIEW_STREAM_SCENE_KEYED" if keyed else "QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN"
-        composed = wait_for(lambda: quest.compositor_marker(trace), 8)
+        quest.probe("passthrough", "off")
+        if wait_for(lambda: quest.read(status) == "inactive" and not quest.exists(STATE + "passthrough.enabled"), 8):
+            previous = {mode: quest.compositor_marker_count(trace) for mode, trace in traces.items()}
+            quest.probe("passthrough", "on")
+            active = wait_for(lambda: quest.read(status) == "active", 8)
+            if active:
+                keyed = bool(wait_for(lambda: quest.exists(STATE + "passthrough.stream-keyed"), 8)) if linked_screen else quest.exists(STATE + "passthrough.stream-keyed")
+                composed = wait_for(lambda: quest.compositor_marker_count(traces[keyed]) > previous[keyed], 8)
     finally:
-        quest.probe("passthrough", prior)
-    restored = quest.passthrough_preference() == prior
+        restored = restore_passthrough(quest, prior, previous_camera)
     valid = active and composed and restored and (keyed or not linked_screen)
     return result("pass" if valid else "fail", "PCVR room-view compositor and camera state",
                   camera_active=bool(active), composed=bool(composed), state_restored=bool(restored),
@@ -377,7 +398,8 @@ def check_features(quest, report):
     report["steam_panel_texture"] = result("pass" if any(line.startswith("texture ") for line in overlay) else "blocked",
                                            "Steam main panel texture at capture time")
     path = STATE + "passthrough.status"
-    if quest.read(path) not in ("active", "inactive") or not quest.exists(STATE + "passthrough.composition-ready"):
+    previous_camera = quest.read(path)
+    if previous_camera not in ("active", "inactive") or not quest.exists(STATE + "passthrough.composition-ready"):
         report["passthrough_toggle"] = result("blocked", "Compositor passthrough is unavailable")
         return
     prior = quest.passthrough_preference()
@@ -387,8 +409,7 @@ def check_features(quest, report):
         quest.probe("passthrough", "on" if enable else "off")
         changed = wait_for(lambda: quest.read(path) == target, 8)
     finally:
-        quest.probe("passthrough", prior)
-    restored = quest.passthrough_preference() == prior
+        restored = restore_passthrough(quest, prior, previous_camera)
     report["passthrough_toggle"] = result("pass" if changed and restored else "fail", "Toggle camera and restore Steam preference")
 
 

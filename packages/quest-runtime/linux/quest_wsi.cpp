@@ -57,6 +57,8 @@ std::unordered_map<VkShaderModule,RoomShader> roomShaders;
 std::unordered_map<VkPipeline,RoomPipeline> roomPipelines;
 std::unordered_map<VkCommandBuffer,RoomCommand> roomBackgroundCommands;
 std::atomic<bool> roomViewMode{false},roomViewReady{false},streamRoomViewKeyed{false};
+enum class StreamRoomViewDraw { None, Hidden, Keyed };
+std::atomic<StreamRoomViewDraw> reportedStreamRoomView{StreamRoomViewDraw::None};
 std::atomic<uint64_t> displayPeriodNs{1000000000ull/72};
 void init(){if(realGet)return;if(program_invocation_short_name&&(!strcmp(program_invocation_short_name,"vrcompositor")||!strcmp(program_invocation_short_name,"vrcompositor.bin")))prctl(PR_SET_NAME,"vrcompositor",0,0,0);void* lib=dlopen("/opt/quest/libvulkan_freedreno.so",RTLD_NOW|RTLD_LOCAL);if(!lib){fprintf(stderr,"Quest Turnip: %s\n",dlerror());abort();}realGet=(PFN_vkGetInstanceProcAddr)dlsym(lib,"vk_icdGetInstanceProcAddr");auto negotiate=(VkResult(*)(uint32_t*))dlsym(lib,"vk_icdNegotiateLoaderICDInterfaceVersion");uint32_t version=5;if(negotiate)negotiate(&version);}
 template<class T>T instanceFunction(const char* name){init();return reinterpret_cast<T>(realGet(activeInstance,name));}
@@ -328,8 +330,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device,const VkSwap
 VKAPI_ATTR void VKAPI_CALL vkDestroySwapchainKHR(VkDevice,VkSwapchainKHR swap,const VkAllocationCallbacks*){delete object<Swapchain>(swap);}
 VKAPI_ATTR VkResult VKAPI_CALL vkGetSwapchainImagesKHR(VkDevice,VkSwapchainKHR handle,uint32_t* count,VkImage* images){auto swap=object<Swapchain>(handle);if(!images){*count=QUEST_GPU_BUFFERS;return VK_SUCCESS;}uint32_t n=std::min(*count,(uint32_t)QUEST_GPU_BUFFERS);memcpy(images,swap->images,n*sizeof(VkImage));*count=n;return n<QUEST_GPU_BUFFERS?VK_INCOMPLETE:VK_SUCCESS;}
 VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice device,VkSwapchainKHR handle,uint64_t timeout,VkSemaphore semaphore,VkFence fence,uint32_t* index){
- roomViewMode=roomViewReady&&access("/run/stearlight/quest/passthrough.enabled",F_OK)==0;
- streamRoomViewKeyed=roomViewMode&&access("/run/stearlight/quest/passthrough.stream-keyed",F_OK)==0;
+ const bool roomActive=roomViewReady&&access("/run/stearlight/quest/passthrough.enabled",F_OK)==0;
+ streamRoomViewKeyed=roomActive&&access("/run/stearlight/quest/passthrough.stream-keyed",F_OK)==0;
+ if(roomViewMode.exchange(roomActive)&&!roomActive)reportedStreamRoomView=StreamRoomViewDraw::None;
  auto swap=object<Swapchain>(handle);std::unique_lock<std::mutex> guard(swap->lock);
  if(swap->offscreen)*index=swap->next++%QUEST_GPU_BUFFERS;
  else{
@@ -586,13 +589,11 @@ bool hideRoomBackground(VkCommandBuffer command,bool starDraw=false){
  if(found==roomBackgroundCommands.end())return false;
  const auto& draw=found->second;
  if(draw.streamed){
-  if(streamRoomViewKeyed){
-   static bool reportedKeyed=false;
-   if(!reportedKeyed){reportedKeyed=true;fputs("QUEST_ROOMVIEW_STREAM_SCENE_KEYED\n",stderr);}
-   return false;
-  }
-  static bool reportedHidden=false;
-  if(!reportedHidden){reportedHidden=true;fputs("QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN\n",stderr);}
+  const bool keyed=streamRoomViewKeyed;
+  const auto mode=keyed?StreamRoomViewDraw::Keyed:StreamRoomViewDraw::Hidden;
+  if(reportedStreamRoomView.load(std::memory_order_relaxed)!=mode&&reportedStreamRoomView.exchange(mode)!=mode)
+   fputs(keyed?"QUEST_ROOMVIEW_STREAM_SCENE_KEYED\n":"QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN\n",stderr);
+  if(keyed)return false;
  }
  return draw.background||(starDraw&&draw.stars);
 }

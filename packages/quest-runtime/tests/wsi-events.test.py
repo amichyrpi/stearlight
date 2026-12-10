@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory() as folder:
 #include "gpu_bridge.h"
 #include "gpu_frames.h"
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <climits>
@@ -35,7 +36,10 @@ struct VkSubmitInfo{int type;unsigned signalSemaphoreCount=0;const VkSemaphore* 
 void fake_vkGetDeviceQueue(VkDevice,unsigned,unsigned,VkQueue* queue){*queue=1;}
 VkResult fake_vkQueueSubmit(VkQueue queue,unsigned,const VkSubmitInfo*,VkFence){assert(queue==1);return VK_SUCCESS;}
 #define D(name) fake_##name
-bool roomViewMode=false,roomViewReady=false,streamRoomViewKeyed=false;
+std::atomic<bool> roomViewMode{false};
+bool roomViewReady=false,streamRoomViewKeyed=false;
+enum class StreamRoomViewDraw { None, Hidden, Keyed };
+StreamRoomViewDraw reportedStreamRoomView=StreamRoomViewDraw::None;
 struct RenderViewStub{void expected(const QuestGpuPresent&){}void acquired(VkSemaphore){}}renderedViews;
 struct Swapchain{
  bool offscreen=false;int socket=-1;uint64_t presented=0;unsigned next=0,queueFamily=0;

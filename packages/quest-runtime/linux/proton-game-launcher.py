@@ -97,10 +97,14 @@ def prepare_vtol_preferences(game):
     width = 1280 if headset in (["1", "quest3"], ["1", "quest3s"]) else 896
     data = {"stearlight_quest": {"preferResolution": width, "preferHalfFramerate": True}}
     try:
-        with tempfile.TemporaryDirectory(dir=game, prefix=".vrpreferences-") as directory:
-            temporary = Path(directory) / path.name
+        # PRoot keeps the emulated link backing beside the source filename.
+        with tempfile.NamedTemporaryFile(dir=game, prefix=".vrpreferences-", delete=False) as output:
+            temporary = Path(output.name)
+        try:
             temporary.write_text(json.dumps(data) + "\n")
             os.link(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
     except FileExistsError:
         pass
     except OSError as error:
