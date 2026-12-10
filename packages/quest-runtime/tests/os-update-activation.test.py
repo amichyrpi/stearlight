@@ -45,6 +45,7 @@ class ActivationTest(unittest.TestCase):
             self.assertEqual((runtime / 'version').read_text(), 'old')
             self.assertFalse((cache / 'pending.json').exists())
             self.assertFalse((cache / 'progress.json').exists())
+            self.assertFalse(pending.exists())
             self.assertFalse(previous.exists())
 
     def test_incomplete_start_restores_old_runtime(self):

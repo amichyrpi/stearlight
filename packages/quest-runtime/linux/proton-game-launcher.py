@@ -97,8 +97,10 @@ def prepare_vtol_preferences(game):
     width = 1280 if headset in (["1", "quest3"], ["1", "quest3s"]) else 896
     data = {"stearlight_quest": {"preferResolution": width, "preferHalfFramerate": True}}
     try:
-        with path.open("x") as output:
-            output.write(json.dumps(data) + "\n")
+        with tempfile.TemporaryDirectory(dir=game, prefix=".vrpreferences-") as directory:
+            temporary = Path(directory) / path.name
+            temporary.write_text(json.dumps(data) + "\n")
+            os.link(temporary, path)
     except FileExistsError:
         pass
     except OSError as error:

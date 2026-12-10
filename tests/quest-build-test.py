@@ -47,7 +47,8 @@ class QuestBuildTest(unittest.TestCase):
         overlay = io.BytesIO()
         names = ('opt/quest/start-session.sh opt/quest/runtime-monitor opt/quest/libquest_vulkan.so '
                  'opt/quest/headset-benchmark-probe '
-                 'opt/quest/desktop-app-session.sh opt/quest/desktop-icons/desktop.png '
+                 'opt/quest/desktop-app-session.sh opt/quest/desktop-headset.sh opt/quest/desktop-xwayland.sh '
+                 'opt/quest/desktop-ui-bridge.js opt/quest/desktop-icons/desktop.png '
                  'opt/quest/libquest_socket.so opt/quest/libquest_video.so opt/quest/libquest_streaming_drm.so '
                  'opt/quest/libquest_gamepad_aarch64.so opt/quest/libquest_gamepad_x86_64.so '
                  'opt/quest/libquest_android_gamepad.so opt/quest/libquest_audio_identity.so '
@@ -67,13 +68,20 @@ class QuestBuildTest(unittest.TestCase):
                  'opt/quest/stearlight-quest/bin/linuxarm64/driver_stearlight-quest.so '
                  'opt/stearlight-desktop/usr/bin/plasmashell opt/stearlight-desktop/usr/bin/dolphin '
                  'opt/stearlight-desktop/usr/bin/konsole opt/stearlight-browser/usr/lib/chromium/chromium').split()
+        fixtures = {
+            **dict.fromkeys(('opt/quest/start-session.sh', 'opt/quest/runtime-monitor',
+                             'opt/quest/libquest_vulkan.so'), b'/run/stearlight/quest/standing-origin'),
+            'opt/quest/desktop-headset.sh': b'export WLR_XWAYLAND=/opt/quest/desktop-xwayland.sh',
+            'opt/quest/desktop-ui-bridge.js': b'globalThis.__stearlightDesktopInstall = install',
+        }
         with tarfile.open(fileobj=overlay, mode='w:gz') as archive:
             for name in names:
                 if name == omit:
                     continue
                 entry = tarfile.TarInfo(name)
-                entry.size = 4
-                archive.addfile(entry, io.BytesIO(b'test'))
+                content = fixtures.get(name, b'test')
+                entry.size = len(content)
+                archive.addfile(entry, io.BytesIO(content))
         path = self.root / 'input.apk'
         with zipfile.ZipFile(path, 'w') as archive:
             for name in ('AndroidManifest.xml', 'classes.dex', 'assets/quest-dependencies.json',
@@ -116,7 +124,9 @@ class QuestBuildTest(unittest.TestCase):
         for missing in ('opt/quest/renpy/7.5.3/lib/py2-linux-aarch64/python',
                         'opt/quest/renpy/7.5.3/lib/python2.7/encodings/__init__.pyo',
                         'opt/quest/renpy/8.0.3/lib/py3-linux-aarch64/librenpython.so',
-                        'opt/quest/renpy/8.0.3/lib/python3.9/encodings/__init__.pyc'):
+                        'opt/quest/renpy/8.0.3/lib/python3.9/encodings/__init__.pyc',
+                        'opt/quest/desktop-headset.sh', 'opt/quest/desktop-xwayland.sh',
+                        'opt/quest/desktop-ui-bridge.js'):
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, 'Incomplete Quest runtime'):
                 package.verify(self.apk(omit=missing))
 

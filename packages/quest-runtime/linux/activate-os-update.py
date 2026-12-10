@@ -18,6 +18,10 @@ def activate(cache, runtime, pending, previous):
         print('Recovered the previous SteamVR runtime after an incomplete startup')
     pending_marker = cache / 'pending.json'
     if pending_marker.exists() and not approved_pending(cache):
+        if pending.is_dir() and not pending.is_symlink():
+            shutil.rmtree(pending)
+        else:
+            pending.unlink(missing_ok=True)
         pending_marker.unlink()
         (cache / 'progress.json').unlink(missing_ok=True)
         print('Ignored a staged SteamOS runtime outside the approved update catalog')

@@ -76,16 +76,17 @@ inline float viewDistance(const QuestGpuView& a,const QuestGpuView& b) {
 // A frame already in flight can use the previous origin. Compare both
 // interpretations against the raw poses sampled when this image was acquired.
 enum class StageViews { Raw, Converted, Fallback };
-inline StageViews inStage(const StandingOrigin& origin,const QuestGpuView (&views)[2],QuestGpuPresent& present) {
+inline StageViews inStage(const StandingOrigin& origin,const QuestGpuView (&views)[2],QuestGpuPresent& present,
+                          bool originChanged) {
  QuestGpuView corrected[]={viewInStage(origin,views[0]),viewInStage(origin,views[1])};
  StageViews source=StageViews::Converted;
  if(present.pose_sequence){
   float raw=viewDistance(views[0],present.views[0])+viewDistance(views[1],present.views[1]);
   float stage=viewDistance(corrected[0],present.views[0])+viewDistance(corrected[1],present.views[1]);
   if(raw<=stage){corrected[0]=views[0];corrected[1]=views[1];stage=raw;source=StageViews::Raw;}
-  // Origin notifications can arrive after the first frame rendered in the new
-  // space. Use the existing raw pose fallback until the transform catches up.
-  if(stage>.12f)return StageViews::Fallback;
+  // Only a frame spanning an origin change can need the acquisition fallback.
+  // A fast turn with a stable origin must retain the actual rendered camera.
+  if(originChanged&&stage>.12f)return StageViews::Fallback;
  }
  memcpy(present.views,corrected,sizeof(present.views));
  if(!present.pose_sequence)present.pose_sequence=1;

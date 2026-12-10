@@ -74,6 +74,7 @@ struct Runtime {
  XrPerfSettingsLevelEXT gpuLevel=XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
  double profilePollAt=0;
  bool timingGraph=false,foveationStatusDirty=true;
+ int focusDensity=0;
  timespec timingSettingsStamp{};
  bool cpuThermalLimited=false;
  double boostPollAt=0,boostRetryAt=0;
@@ -111,15 +112,14 @@ struct Runtime {
   }
  }
  void publishFoveationStatus(bool active){
-  foveationStatusDirty=false;
   const std::string path=directory+"/foveation.status";
   const std::string temporary=path+".next";
   FILE* output=fopen(temporary.c_str(),"w");
   if(!output)return;
-  if(active)fprintf(output,"angular %d %d %d %d\n",quest::FocusView::pixelsPerDegree(),
-                    quest::focusDegrees,quest::focusPixels,timingGraph);
-  else fputs("inactive\n",output);
-  if(fclose(output)==0)rename(temporary.c_str(),path.c_str());
+  const int written=active?fprintf(output,"angular %d %d %d %d\n",focusDensity,
+                   quest::focusDegrees,quest::focusPixels,timingGraph):fputs("inactive\n",output);
+  const int closed=fclose(output);
+  if(written>=0&&closed==0&&rename(temporary.c_str(),path.c_str())==0)foveationStatusDirty=false;
  }
  XrPath path(const char* s){XrPath p;XR(xrStringToPath(instance,s,&p));return p;}
  void egl(){
@@ -515,10 +515,13 @@ struct Runtime {
   quest::FocusView focus[2];
   const bool inset=angularFoveation&&!loadingMovie&&gpu.hasImage()&&
                    focus[0].fit(frameViews[0].fov)&&focus[1].fit(frameViews[1].fov);
+  const int density=inset?std::min(focus[0].pixelsPerDegree(eyes[0].width,eyes[0].height),
+                                  focus[1].pixelsPerDegree(eyes[1].width,eyes[1].height)):0;
+  if(density!=focusDensity){focusDensity=density;foveationStatusDirty=true;}
   if(inset!=lastInset){
    eyesDirty=true;lastInset=inset;foveationStatusDirty=true;
    if(inset)LOG("Angular foveation active: %d px/deg over %d degrees (%d pixels per eye)",
-                quest::FocusView::pixelsPerDegree(),quest::focusDegrees,quest::focusPixels);
+                focusDensity,quest::focusDegrees,quest::focusPixels);
   }
   if(foveationStatusDirty)publishFoveationStatus(inset);
   // Keep the imported image leased through both stereo draws. The next adoption

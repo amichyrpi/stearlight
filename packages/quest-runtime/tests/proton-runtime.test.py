@@ -471,6 +471,16 @@ with open(sys.argv[2], "w") as log:
             launcher.prepare_vtol_preferences(game)
             self.assertFalse(settings.exists())
             (game / "VTOLVR.exe").touch()
+            write = Path.write_text
+
+            def partial(path, data):
+                write(path, data[:5])
+                raise OSError("disk full")
+
+            with patch.object(Path, 'write_text', partial):
+                launcher.prepare_vtol_preferences(game)
+            self.assertFalse(settings.exists())
+            self.assertEqual(list(game.glob('.vrpreferences-*')), [])
             launcher.prepare_vtol_preferences(game)
             self.assertEqual(json.loads(settings.read_text())["stearlight_quest"],
                              {"preferResolution": 896, "preferHalfFramerate": True})

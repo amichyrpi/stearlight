@@ -118,6 +118,7 @@ struct Swapchain {
  quest::StandingOrigin stageOrigin;
  uint64_t nextOriginMap=0;
  uint32_t originSequence=0,reportedOriginSequence=0;
+ uint32_t acquiredOrigin[QUEST_GPU_BUFFERS]{};
  bool reportedRenderViews=false;
  std::chrono::steady_clock::time_point acquired[QUEST_GPU_BUFFERS]{},reportSince=std::chrono::steady_clock::now();
  double cpuMs=0,gpuMs=0,displayMs=0;uint32_t reportFrames=0;
@@ -343,7 +344,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice device,VkSwapchain
   }
  }
  swap->sampleInputPose(*index);
- if(!swap->offscreen){renderedViews.expected(swap->inputPoses[*index]);renderedViews.acquired(semaphore);}
+ if(!swap->offscreen){
+  swap->updateStandingOrigin();
+  swap->acquiredOrigin[*index]=swap->originSequence;
+  renderedViews.expected(swap->inputPoses[*index]);renderedViews.acquired(semaphore);
+ }
  swap->acquired[*index]=std::chrono::steady_clock::now();
  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};if(semaphore){submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&semaphore;}
  if(swap->released[*index]){submit.commandBufferCount=1;submit.pCommandBuffers=&swap->acquireCommands[*index];}
@@ -394,7 +399,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue,const VkPresentIn
    swap->released[slot]=true;QuestGpuPresent present=swap->inputPoses[slot];
    if(cameraViews.complete()){
     swap->updateStandingOrigin();
-    auto space=quest::inStage(swap->stageOrigin,cameraViews.views,present);
+    auto space=quest::inStage(swap->stageOrigin,cameraViews.views,present,swap->acquiredOrigin[slot]!=swap->originSequence);
     if(space!=quest::StageViews::Fallback&&!swap->reportedRenderViews){
      fprintf(stderr,"QUEST_RENDERED_VIEWS_READY: presentation uses Frame's submitted eye cameras\n");
      swap->reportedRenderViews=true;

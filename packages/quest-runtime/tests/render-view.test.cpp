@@ -36,15 +36,18 @@ int main(){
   raw.views[i].orientation[3]=std::sqrt(.5f);
  }
  auto frame=raw;
- assert(quest::inStage(quest::StandingOrigin{},standing,frame)==quest::StageViews::Fallback);
+ assert(quest::inStage(quest::StandingOrigin{},standing,frame,true)==quest::StageViews::Fallback);
  assert(!memcmp(&frame,&raw,sizeof(frame)));
- assert(quest::inStage(origin,standing,frame)==quest::StageViews::Converted);
+ assert(quest::inStage(quest::StandingOrigin{},standing,frame,false)==quest::StageViews::Raw);
+ assert(!memcmp(frame.views,standing,sizeof(standing)));
+ frame=raw;
+ assert(quest::inStage(origin,standing,frame,true)==quest::StageViews::Converted);
  for(int i=0;i<2;i++){
   for(int j=0;j<3;j++)near(frame.views[i].position[j],raw.views[i].position[j]);
   for(int j=0;j<4;j++)near(frame.views[i].orientation[j],raw.views[i].orientation[j]);
   assert(!memcmp(frame.views[i].fov,raw.views[i].fov,sizeof(frame.views[i].fov)));
  }
- assert(quest::inStage(origin,raw.views,frame)==quest::StageViews::Raw);
+ assert(quest::inStage(origin,raw.views,frame,false)==quest::StageViews::Raw);
  rawToStanding[1][1]=-1;
  assert(!quest::standingToStage(rawToStanding,origin));
  puts("Rendered camera matrices: stereo origins, asymmetric FOV, all quaternion branches and invalid-input preservation pass");

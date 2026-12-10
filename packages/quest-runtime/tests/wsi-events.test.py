@@ -35,7 +35,7 @@ struct VkSubmitInfo{int type;unsigned signalSemaphoreCount=0;const VkSemaphore* 
 void fake_vkGetDeviceQueue(VkDevice,unsigned,unsigned,VkQueue* queue){*queue=1;}
 VkResult fake_vkQueueSubmit(VkQueue queue,unsigned,const VkSubmitInfo*,VkFence){assert(queue==1);return VK_SUCCESS;}
 #define D(name) fake_##name
-bool roomViewMode=false,roomViewReady=false;
+bool roomViewMode=false,roomViewReady=false,streamRoomViewKeyed=false;
 struct RenderViewStub{void expected(const QuestGpuPresent&){}void acquired(VkSemaphore){}}renderedViews;
 struct Swapchain{
  bool offscreen=false;int socket=-1;uint64_t presented=0;unsigned next=0,queueFamily=0;
@@ -43,6 +43,8 @@ struct Swapchain{
  quest::FramePool framePool;uint64_t presentIds[QUEST_GPU_BUFFERS]{};
  bool released[QUEST_GPU_BUFFERS]{};uint64_t acquireCommands[QUEST_GPU_BUFFERS]{};
  std::chrono::steady_clock::time_point acquired[QUEST_GPU_BUFFERS]{};
+ uint32_t originSequence=2,acquiredOrigin[QUEST_GPU_BUFFERS]{};
+ void updateStandingOrigin(){}
  void sampleInputPose(unsigned){}
  QuestGpuPresent inputPoses[QUEST_GPU_BUFFERS]{};
 ''' + events + r'''
@@ -79,6 +81,7 @@ int main(){
  QuestGpuRelease release{QUEST_GPU_MAGIC,0,1};
  assert(send(sockets[1],&release,sizeof release,0)==sizeof release);
  assert(acquiring.wait_for(2s)==std::future_status::ready&&acquiring.get()==VK_SUCCESS&&index==0);
+ assert(swap.acquiredOrigin[index]==swap.originSequence);
  // The acquisition reader must also let other swapchain operations proceed.
  auto acquiringAgain=std::async(std::launch::async,[&]{return vkAcquireNextImageKHR(0,handle,UINT64_MAX,0,0,&index);});
  waiting(swap);assert(swap.lock.try_lock());swap.lock.unlock();

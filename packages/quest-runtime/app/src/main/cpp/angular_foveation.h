@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <openxr/openxr.h>
 
@@ -31,8 +32,10 @@ struct FocusView {
         return true;
     }
 
-    static int pixelsPerDegree() {
-        return std::lround(focusPixels * radiansPerDegree / (2 * std::tan(focusHalfAngle)));
+    int pixelsPerDegree(unsigned width, unsigned height) const {
+        const float span = std::min({float(focusPixels), width * (crop[2] - crop[0]),
+                                    height * (crop[3] - crop[1])});
+        return std::lround(span * radiansPerDegree / (2 * std::tan(focusHalfAngle)));
     }
 };
 }

@@ -14,6 +14,7 @@ import time
 
 PACKAGE = "net.stearlight.quest"
 STATE = "files/state/"
+COMPOSITOR_LOGS = ("files/tmp/stearlight-steamvr-native.log", "files/tmp/quest-runtime-monitor.log")
 STEAM = "/opt/steam/steamrtarm64/steam"
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL = {
@@ -145,6 +146,12 @@ class Quest:
             raise RuntimeError(f"OpenVR probe returned {call.returncode}")
         return call.stdout.splitlines()
 
+    def passthrough_preference(self):
+        return next(line for line in self.probe("passthrough") if line in ("on", "off"))
+
+    def compositor_marker(self, marker):
+        return self.shell("grep", "-Fxq", marker, *COMPOSITOR_LOGS).returncode == 0
+
     def guest_json(self, *args):
         response = self.guest("/usr/bin/python3", *args)
         if response.returncode:
@@ -222,10 +229,9 @@ def check_playspace(quest, wait_seconds):
     baseline = quest.origin()
     if not baseline:
         return result("fail", "The running renderer has no valid standing origin")
-    log_path = "files/tmp/quest-runtime-monitor.log"
     if not wait_seconds:
         trace = f"QUEST_STANDING_VIEWS_ALIGNED: sequence {baseline}"
-        if quest.shell("grep", "-Fxq", trace, log_path).returncode == 0:
+        if quest.compositor_marker(trace):
             return result("pass", "Current standing origin was applied to rendered eyes",
                           origin_sequence=baseline)
         return result("blocked", "Origin is valid. Rerun with --recenter-wait and press Playspace during the check",
@@ -235,7 +241,7 @@ def check_playspace(quest, wait_seconds):
     if not changed:
         return result("blocked", "No standing reset observed", origin_sequence=baseline)
     trace = f"QUEST_STANDING_VIEWS_ALIGNED: sequence {changed}"
-    aligned = wait_for(lambda: quest.shell("grep", "-Fxq", trace, log_path).returncode == 0, 6)
+    aligned = wait_for(lambda: quest.compositor_marker(trace), 6)
     return result("pass" if aligned else "fail", "Standing reset and renderer conversion",
                   previous_sequence=baseline, origin_sequence=changed)
 
@@ -265,7 +271,7 @@ def check_foveation(quest):
     graph = quest.guest_json(
         "-c", "import json; d=json.load(open('/opt/steam/config/steamvr.vrsettings')); "
         "print(json.dumps(any(isinstance(s,dict) and s.get('perfGraphInHMD') is True for s in d.values())))")
-    valid = (density, degrees, pixels) == (26, 43, 1152) and (not graph or protected)
+    valid = 0 < density <= 26 and (degrees, pixels) == (43, 1152) and (not graph or protected)
     return result("pass" if valid else "fail", "OpenXR angular profile and timing graph",
                   pixels_per_degree=density, degrees=degrees, focus_pixels=pixels,
                   timing_graph_enabled=graph, timing_graph_protected=bool(protected))
@@ -293,19 +299,18 @@ def check_stream(quest, seconds):
 
 def check_stream_passthrough(quest, linked_screen):
     status = STATE + "passthrough.status"
-    prior = quest.read(status)
-    if prior not in ("active", "inactive"):
+    if quest.read(status) not in ("active", "inactive"):
         return result("blocked", "Passthrough is unavailable")
+    prior = quest.passthrough_preference()
     try:
         quest.probe("passthrough", "on")
         active = wait_for(lambda: quest.read(status) == "active", 8)
         keyed = quest.exists(STATE + "passthrough.stream-keyed")
         trace = "QUEST_ROOMVIEW_STREAM_SCENE_KEYED" if keyed else "QUEST_ROOMVIEW_STREAM_SCENE_HIDDEN"
-        composed = wait_for(lambda: quest.shell("grep", "-Fxq", trace,
-                                                "files/tmp/quest-runtime-monitor.log").returncode == 0, 8)
+        composed = wait_for(lambda: quest.compositor_marker(trace), 8)
     finally:
-        quest.probe("passthrough", "on" if prior == "active" else "off")
-    restored = wait_for(lambda: quest.read(status) == prior, 8)
+        quest.probe("passthrough", prior)
+    restored = quest.passthrough_preference() == prior
     valid = active and composed and restored and (keyed or not linked_screen)
     return result("pass" if valid else "fail", "PCVR room-view compositor and camera state",
                   camera_active=bool(active), composed=bool(composed), state_restored=bool(restored),
@@ -349,9 +354,12 @@ def check_features(quest, report):
     update = quest.guest("/usr/bin/steamos-update", "check")
     report["os_update_check"] = result("pass" if update.returncode in (0, 7, 8) else "fail",
                                        "Check only", exit_code=update.returncode, build=update.stdout.strip())
-    timings = quest.shell("tail", "-n", "200", "files/tmp/quest-runtime-monitor.log").stdout
-    frames = re.findall(r"Quest frame timing: ([\d.]+) fps; record ([\d.]+) ms, GPU wait ([\d.]+) ms, "
-                        r"display wait ([\d.]+) ms", timings)
+    pattern = (r"Quest frame timing: ([\d.]+) fps; record ([\d.]+) ms, GPU wait ([\d.]+) ms, "
+               r"display wait ([\d.]+) ms")
+    for path in COMPOSITOR_LOGS:
+        frames = re.findall(pattern, quest.shell("tail", "-n", "200", path).stdout)
+        if frames:
+            break
     if frames:
         fps, record, gpu, display = (statistics.median(map(float, column)) for column in zip(*frames))
         report["compositor_timing"] = result("pass", "Recent compositor frame timing samples",
@@ -369,18 +377,19 @@ def check_features(quest, report):
     report["steam_panel_texture"] = result("pass" if any(line.startswith("texture ") for line in overlay) else "blocked",
                                            "Steam main panel texture at capture time")
     path = STATE + "passthrough.status"
-    prior = quest.read(path)
-    if prior not in ("active", "inactive") or not quest.exists(STATE + "passthrough.composition-ready"):
+    if quest.read(path) not in ("active", "inactive") or not quest.exists(STATE + "passthrough.composition-ready"):
         report["passthrough_toggle"] = result("blocked", "Compositor passthrough is unavailable")
         return
-    target = "inactive" if prior == "active" else "active"
+    prior = quest.passthrough_preference()
+    enable = prior == "off"
+    target = "active" if enable else "inactive"
     try:
-        quest.probe("passthrough", "on" if target == "active" else "off")
+        quest.probe("passthrough", "on" if enable else "off")
         changed = wait_for(lambda: quest.read(path) == target, 8)
     finally:
-        quest.probe("passthrough", "on" if prior == "active" else "off")
-    restored = wait_for(lambda: quest.read(path) == prior, 8)
-    report["passthrough_toggle"] = result("pass" if changed and restored else "fail", "Toggle and restore Android state")
+        quest.probe("passthrough", prior)
+    restored = quest.passthrough_preference() == prior
+    report["passthrough_toggle"] = result("pass" if changed and restored else "fail", "Toggle camera and restore Steam preference")
 
 
 def test_game(quest, appid, seconds):
@@ -566,7 +575,7 @@ def main():
                 try:
                     row = test_game(quest, appid, args.timeout)
                 except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                    row = result("blocked", str(error))
+                    row = result("fail", str(error))
             report["games"][str(appid)] = {"name": game["name"], "compatibility": game["status"], **row}
             print(f"{game['name']}: {row['status']}. {row['detail']}", flush=True)
             save()

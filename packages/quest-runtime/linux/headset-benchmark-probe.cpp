@@ -30,6 +30,13 @@ int main(int argc, char** argv) {
         if (overlays->FindOverlay(argv[2], &handle) == vr::VROverlayError_None &&
             overlays->GetOverlayTextureSize(handle, &width, &height) == vr::VROverlayError_None && width && height)
             std::printf("texture %u %u %u\n", width, height, overlays->GetOverlayRenderingPid(handle));
+    } else if (!std::strcmp(argv[1], "passthrough") && argc == 2) {
+        vr::EVRSettingsError settingsError;
+        bool enabled = vr::VRSettings()->GetBool("stearlight_quest", "passthrough_enabled", &settingsError);
+        if (settingsError == vr::VRSettingsError_None ||
+            settingsError == vr::VRSettingsError_UnsetSettingHasNoDefault)
+            std::puts(enabled ? "on" : "off");
+        else result = 4;
     } else if (!std::strcmp(argv[1], "passthrough") && argc == 3 &&
                (!std::strcmp(argv[2], "on") || !std::strcmp(argv[2], "off"))) {
         vr::EVRSettingsError settingsError;

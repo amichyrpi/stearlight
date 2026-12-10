@@ -1,4 +1,5 @@
 #include "../linux/eye_projection.h"
+#include "../app/src/main/cpp/angular_foveation.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -25,5 +26,11 @@ int main(){
  auto symmetric=quest::eyeProjection(bad);near(symmetric.top,-symmetric.bottom);
  bad[0]=std::numeric_limits<float>::quiet_NaN();assert(!quest::validEyeFov(bad));
  bad[0]=-1.6f;assert(!quest::validEyeFov(bad));
+ quest::FocusView focus;
+ const float half=45*quest::radiansPerDegree;
+ assert(focus.fit({-half,half,half,-half}));
+ assert(focus.pixelsPerDegree(2064,2064)==18);
+ assert(focus.pixelsPerDegree(4096,4096)==26);
+ assert(focus.pixelsPerDegree(4096,1440)==13);
  puts("Asymmetric stereo projection preserves OpenXR rays and optical center");
 }

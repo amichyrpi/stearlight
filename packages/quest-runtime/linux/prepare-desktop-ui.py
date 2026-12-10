@@ -50,50 +50,57 @@ def write_bundle(path, data):
     temporary.replace(path)
 
 
-root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('/opt/steam')
-state = Path('/home/stearlight/.local/state/stearlight-desktop')
-state.mkdir(parents=True, exist_ok=True)
-state.chmod(0o700)
-token = state / 'api-token'
-if not token.exists():
-    token.write_text(secrets.token_hex(32))
-    token.chmod(0o600)
-begin = b'/* STEARLIGHT_DESKTOP_BEGIN */\n'
-end = b'/* STEARLIGHT_DESKTOP_END */\n'
-library = next((root / name for name in ['steamui/sp.js', 'steamui/library.js']
-                if (root / name).is_file() and b'SteamOSManager.SetUserPassword#1' in (root / name).read_bytes()), None)
-bridge = '\n'.join(Path('/opt/quest', name).read_text() for name in
-                   ('desktop-ui-bridge.js', 'frame-menu-bridge.js'))
-bridge = bridge.replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token.read_text().strip())).encode()
-prefix = begin + bridge + b'\n' + end
+def patch_menus(data, performance=True):
+    text = enable_playspace_icon(enable_window_icons(data.decode()))
+    return (enable_performance_tab(text) if performance else text).encode()
 
 
-def patch_menus(data):
-    return enable_playspace_icon(enable_window_icons(enable_performance_tab(data.decode()))).encode()
+def patch_vite(data, prefix):
+    vite = vite_bridge(data)
+    if vite is None:
+        return patch_menus(data, performance=False)
+    vite = vite_performance(vite)
+    return prefix + patch_menus(vite, b'globalThis.__stearlightFramePerf?.(' in vite)
 
 
-if library is not None:
-    data = library.read_bytes()
-    if data.startswith(begin):
-        data = data.split(end, 1)[1]
-    write_bundle(library, prefix + patch_menus(data))
+def prepare(root):
+    state = Path('/home/stearlight/.local/state/stearlight-desktop')
+    state.mkdir(parents=True, exist_ok=True)
+    state.chmod(0o700)
+    token = state / 'api-token'
+    if not token.exists():
+        token.write_text(secrets.token_hex(32))
+        token.chmod(0o600)
+    begin = b'/* STEARLIGHT_DESKTOP_BEGIN */\n'
+    end = b'/* STEARLIGHT_DESKTOP_END */\n'
+    library = next((root / name for name in ['steamui/sp.js', 'steamui/library.js']
+                    if (root / name).is_file() and b'SteamOSManager.SetUserPassword#1' in (root / name).read_bytes()), None)
+    bridge = '\n'.join(Path('/opt/quest', name).read_text() for name in
+                       ('desktop-ui-bridge.js', 'frame-menu-bridge.js'))
+    bridge = bridge.replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token.read_text().strip())).encode()
+    prefix = begin + bridge + b'\n' + end
 
-# The newer library entry imports the dashboard from a separate bundle.
-# Read its import instead of pinning the bundle name to a Steam update.
-entry = root / 'steamui/library.js'
-if entry.is_file() and entry != library:
-    imports = re.findall(rb'import\(`\./(chunk~[a-f0-9]+\.js)\?contenthash=[\w-]+`\)', entry.read_bytes())
+    entry = root / 'steamui/library.js'
+    imports = (re.findall(rb'import\(`\./(chunk~[a-f0-9]+\.js)\?contenthash=[\w-]+`\)', entry.read_bytes())
+               if entry.is_file() else [])
+    if library is not None:
+        data = library.read_bytes()
+        native = data.split(end, 1)[1] if data.startswith(begin) else data
+        updated = patch_vite(native, prefix) if library == entry and imports else prefix + patch_menus(native)
+        if updated != data:
+            write_bundle(library, updated)
+
+    # Follow the entry's imports because Steam updates change chunk names.
     for name in dict.fromkeys(imports):
         dock = entry.with_name(name.decode())
         if not dock.is_file():
             continue
         original = dock.read_bytes()
         native = original.split(end, 1)[1] if original.startswith(begin) else original
-        updated = patch_menus(native)
-        vite = vite_bridge(updated)
-        if vite is not None:
-            updated = prefix + vite_performance(vite)
-        elif original.startswith(begin):
-            continue
+        updated = patch_vite(native, prefix)
         if updated != original:
             write_bundle(dock, updated)
+
+
+if __name__ == '__main__':
+    prepare(Path(sys.argv[1]) if len(sys.argv) > 1 else Path('/opt/steam'))

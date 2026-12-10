@@ -239,7 +239,6 @@ int main(int argc, char** argv) {
     unlink(passthrough);
     unlink(streamRoomView);
     auto* settings = vr::VRSettings();
-    settings->SetBool("stearlight_quest", "streamed_chroma_key", false);
     settings->SetBool("stearlight_quest", "passthrough_enabled", false);
     if (access("/run/stearlight/quest/passthrough.supported", F_OK) == 0) {
         settings->SetBool("camera", "enableCamera", true);
