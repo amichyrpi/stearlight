@@ -38,8 +38,8 @@ VkResult fake_vkQueueSubmit(VkQueue queue,unsigned,const VkSubmitInfo*,VkFence){
 #define D(name) fake_##name
 std::atomic<bool> roomViewMode{false};
 bool roomViewReady=false,streamRoomViewKeyed=false;
-enum class StreamRoomViewDraw { None, Hidden, Keyed };
-StreamRoomViewDraw reportedStreamRoomView=StreamRoomViewDraw::None;
+enum class StreamRoomViewDraw { NoDraw, Hidden, Keyed };
+StreamRoomViewDraw reportedStreamRoomView=StreamRoomViewDraw::NoDraw;
 struct RenderViewStub{void expected(const QuestGpuPresent&){}void acquired(VkSemaphore){}}renderedViews;
 struct Swapchain{
  bool offscreen=false;int socket=-1;uint64_t presented=0;unsigned next=0,queueFamily=0;
