@@ -1,4 +1,22 @@
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+pluginManagement {
+    repositories {
+        google()
+        def central = mavenCentral()
+        if (settings.providers.gradleProperty('questMavenCentralMirror').orNull == 'true') {
+            central.url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+        }
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        def central = mavenCentral()
+        if (settings.providers.gradleProperty('questMavenCentralMirror').orNull == 'true') {
+            central.url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+        }
+    }
+}
 rootProject.name = 'StearlightQuest'
 include ':app'

@@ -2,8 +2,9 @@ name: PR Vouch
 
 on:
   workflow_dispatch:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_run:
+    workflows: [PR metadata event]
+    types: [completed]
   issue_comment:
     types: [created]
   push:
@@ -21,7 +22,10 @@ permissions:
 jobs:
   collect-targets:
     name: Collect PR targets
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.path == '.github/workflows/pr-metadata.yml' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
     outputs:
       targets: ${{ steps.collect.outputs.targets }}
     steps:
@@ -29,9 +33,19 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            if (context.eventName === "pull_request_target") {
-              const pr = context.payload.pull_request;
-              core.setOutput("targets", JSON.stringify([{ number: pr.number, user: pr.user.login }]));
+            if (context.eventName === "workflow_run") {
+              const run = context.payload.workflow_run;
+              // GitHub may omit the associated PR list, especially for forks.
+              const pulls = run.head_repository && run.head_branch ? await github.paginate(github.rest.pulls.list, {
+                ...context.repo,
+                state: "open",
+                head: `${run.head_repository.owner.login}:${run.head_branch}`,
+                per_page: 100,
+              }) : [];
+              const targets = pulls.filter((pr) =>
+                pr.head.repo?.id === run.head_repository.id && pr.head.sha === run.head_sha
+              ).map((pr) => ({ number: pr.number, user: pr.user.login }));
+              core.setOutput("targets", JSON.stringify(targets));
               return;
             }
 

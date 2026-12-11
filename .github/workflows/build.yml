@@ -134,12 +134,21 @@ jobs:
           chmod 600 "$RUNNER_TEMP/quest-continuous.keystore"
           echo "QUEST_SIGNING_STORE=$RUNNER_TEMP/quest-continuous.keystore" >> "$GITHUB_ENV"
       - name: Build the standalone APK
+        shell: bash
         run: |
           signing=()
           if [ -n "${QUEST_SIGNING_STORE:-}" ]; then signing+=(-PquestSigningStore="$QUEST_SIGNING_STORE"); fi
-          gradle -p packages/quest-runtime --no-daemon --console=plain \
-            -PquestPayload="$PWD/quest-payload" -PquestBuildDir="$PWD/quest-apk-build" \
-            "${signing[@]}" :app:assembleDebug
+          args=(-p packages/quest-runtime --no-daemon --console=plain
+            -PquestPayload="$PWD/quest-payload" -PquestBuildDir="$PWD/quest-apk-build" "${signing[@]}")
+          log="$RUNNER_TEMP/quest-gradle.log"
+          if gradle "${args[@]}" :app:assembleDebug 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if ! grep -Eq 'https://(repo\.maven\.apache\.org/maven2|plugins\.gradle\.org/m2)/.*Received status code 429' "$log"; then
+            exit 1
+          fi
+          echo '::warning::Maven Central rate-limited the build. Retrying with its Google Cloud mirror.'
+          gradle "${args[@]}" -PquestMavenCentralMirror=true :app:assembleDebug
       - name: Verify the APK signature and package downloadable files
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose quest-apk-build/outputs/apk/debug/app-debug.apk
