@@ -364,6 +364,9 @@ with open(sys.argv[2], "w") as log:
                     self.assertIn("winebus.sys=d", overrides)
                     self.assertNotIn("STEARLIGHT_WINE_GAMEPAD", actual)
                     self.assertEqual(actual["SDL_GAMECONTROLLER_IGNORE_DEVICES"], environment["SDL_GAMECONTROLLER_IGNORE_DEVICES"])
+                    self.assertIn("dxgi.maxDeviceMemory = 768", actual["DXVK_CONFIG"])
+                    self.assertTrue(actual["DXVK_CONFIG"].endswith(environment["DXVK_CONFIG"]))
+                    self.assertEqual(execute.call_args.args[1][-2:], ["-job-worker-count", "3"])
 
     def test_migrated_proot_alias_retargets_current_canonical_file(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -437,6 +440,13 @@ with open(sys.argv[2], "w") as log:
             self.assertEqual(actual["VK_DRIVER_FILES"], "/opt/quest/turnip_icd.json")
             self.assertNotIn("VK_INSTANCE_LAYERS", actual)
 
+    def test_flat_game_panel_uses_quest_xwayland_and_socket_adapter(self):
+        with patch.object(launcher.os, "setsid"), patch.object(launcher.os, "execve") as execute:
+            launcher.launch_flat_panel(Path("/game.exe"), [], {"PATH": "/usr/bin"}, "2530470")
+        _, arguments, environment = execute.call_args.args
+        self.assertEqual(environment["WLR_XWAYLAND"], "/opt/quest/desktop-xwayland.sh")
+        self.assertIn("/opt/quest/libquest_socket.so", arguments[arguments.index("--preload") + 1].split(":"))
+
     def test_vtol_defaults_preserve_later_user_choices_and_rpc_services(self):
         with tempfile.TemporaryDirectory() as folder:
             compat = Path(folder)
@@ -453,6 +463,37 @@ with open(sys.argv[2], "w") as log:
             settings.write_text("user choices")
             launcher.prepare_vtol_prefix(compat)
             self.assertEqual(settings.read_text(), "user choices")
+
+    def test_vtol_preferences_preserve_an_existing_game_profile(self):
+        read = Path.read_text
+
+        def quest2_profile(path, *args, **kwargs):
+            if path == Path('/run/stearlight/quest/headset-profile'):
+                return '1 quest2\n'
+            return read(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, 'read_text', quest2_profile):
+            game = Path(folder)
+            settings = game / "vrpreferences.json"
+            launcher.prepare_vtol_preferences(game)
+            self.assertFalse(settings.exists())
+            (game / "VTOLVR.exe").touch()
+            write = Path.write_text
+
+            def partial(path, data):
+                write(path, data[:5])
+                raise OSError("disk full")
+
+            with patch.object(Path, 'write_text', partial):
+                launcher.prepare_vtol_preferences(game)
+            self.assertFalse(settings.exists())
+            self.assertEqual(list(game.glob('.vrpreferences-*')), [])
+            launcher.prepare_vtol_preferences(game)
+            self.assertEqual(json.loads(settings.read_text())["stearlight_quest"],
+                             {"preferResolution": 896, "preferHalfFramerate": True})
+            settings.write_text('{"steam_frame":{"preferResolution":1024}}')
+            launcher.prepare_vtol_preferences(game)
+            self.assertEqual(json.loads(settings.read_text())["steam_frame"], {"preferResolution": 1024})
 
     def test_vtol_maps_real_quest_inputs_without_replacing_vendor_bindings(self):
         with tempfile.TemporaryDirectory() as folder:

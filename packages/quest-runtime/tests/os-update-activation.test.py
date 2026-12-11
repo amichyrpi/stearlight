@@ -1,10 +1,15 @@
 import importlib.util
+import json
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 source = Path(__file__).resolve().parents[1] / 'linux/activate-os-update.py'
+sys.path.insert(0, str(source.parent))
+from steam_os_update_catalog import APPROVED
+
 spec = importlib.util.spec_from_file_location('activation', source)
 activation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(activation)
@@ -15,7 +20,7 @@ class ActivationTest(unittest.TestCase):
         cache, runtime, pending, previous = [root / name for name in ('cache', 'runtime', 'pending', 'previous')]
         for path in (cache, runtime, pending):
             path.mkdir()
-        (cache / 'pending.json').write_text('{"buildid":"new"}')
+        (cache / 'pending.json').write_text(json.dumps(APPROVED['beta']['image']))
         (runtime / 'version').write_text('old')
         (pending / 'version').write_text('new')
         return cache, runtime, pending, previous
@@ -30,6 +35,18 @@ class ActivationTest(unittest.TestCase):
             (cache / 'activated.json').rename(cache / 'installed.json')
             activation.activate(*paths)
             self.assertEqual((runtime / 'version').read_text(), 'new')
+
+    def test_previously_staged_unsupported_build_is_never_activated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache, runtime, pending, previous = self.prepare(Path(directory))
+            (cache / 'pending.json').write_text(json.dumps({**APPROVED['beta']['image'], 'buildid': '20261201.6121205'}))
+            (cache / 'progress.json').write_text('{"title":"Update ready"}')
+            activation.activate(cache, runtime, pending, previous)
+            self.assertEqual((runtime / 'version').read_text(), 'old')
+            self.assertFalse((cache / 'pending.json').exists())
+            self.assertFalse((cache / 'progress.json').exists())
+            self.assertFalse(pending.exists())
+            self.assertFalse(previous.exists())
 
     def test_incomplete_start_restores_old_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

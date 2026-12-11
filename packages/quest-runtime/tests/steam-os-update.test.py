@@ -6,12 +6,14 @@ import hashlib
 import os
 from pathlib import Path
 import struct
+import sys
 import unittest
 import tempfile
 import fcntl
 from unittest.mock import patch, MagicMock
 
 source = Path(__file__).resolve().parents[1] / 'linux/steam-os-update.py'
+sys.path.insert(0, str(source.parent))
 spec = importlib.util.spec_from_file_location('osupdate', source)
 update = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(update)
@@ -80,21 +82,24 @@ class OSUpdateTest(unittest.TestCase):
             self.assertEqual(os.pread(image.fileno(), 12288, 0), bytes(8192) + b'x' * 4096)
             self.assertEqual(os.fstat(image.fileno()).st_size, 12288)
 
-    def image(self, build='20261007.6125817', arch='aarch64'):
-        return {'image': {'buildid': build, 'arch': arch, 'product': 'steamos', 'variant': 'vr'},
-                'update_path': f'vr/{build}/frame.raucb', 'chunks_store_path': 'vr/chunks.castr'}
+    def image(self):
+        return update.candidate('beta')
 
-    def test_selects_newest_compatible_candidate(self):
-        feed = {'minor': {'candidates': [self.image('20260922.1'), self.image(), self.image('20261008.1', 'amd64')]}}
-        with patch.object(update, 'fetch', return_value=json.dumps(feed).encode()):
-            self.assertEqual(update.candidate('beta')['image']['buildid'], '20261007.6125817')
+    def test_only_the_approved_bundle_is_available(self):
+        with patch.object(update, 'fetch', side_effect=AssertionError('must not fetch the Valve feed')):
+            self.assertIsNone(update.candidate('stable'))
+            self.assertEqual(update.candidate('beta')['image']['buildid'], '20261125.6132624')
 
-    def test_rejects_image_paths_outside_valve_store(self):
+    def test_rejects_unapproved_bundles_before_install(self):
         item = self.image()
-        item['update_path'] = 'vr/../../other/image.raucb'
-        with patch.object(update, 'fetch', return_value=json.dumps({'minor': {'candidates': [item]}}).encode()):
-            with self.assertRaises(ValueError):
-                update.candidate('stable')
+        for candidate, channel in ((item, 'stable'), ({**item, 'update_path': 'vr/unapproved.raucb'}, 'beta')):
+            with self.subTest(candidate=candidate, channel=channel), patch.object(update, 'fetch') as fetch:
+                with self.assertRaisesRegex(ValueError, 'not an approved upgrade'):
+                    update.stage(candidate, channel)
+                fetch.assert_not_called()
+        with patch.object(update, 'fetch', return_value=b'replaced at the same URL'):
+            with self.assertRaisesRegex(ValueError, 'differs from the approved release'):
+                update.verified_bundle(item, 'beta')
 
     def index(self, end=64):
         return (struct.pack('<6Q', 48, 0x96824D9C7B129FF9, 0, 16, 32, 128)
@@ -144,56 +149,51 @@ class OSUpdateTest(unittest.TestCase):
         with patch.object(update, 'fetch', side_effect=AssertionError('must not download')):
             self.assertEqual(update.main(['--supports-duplicate-detection']), 0)
 
-    def test_check_during_download_preserves_progress_and_uses_cached_candidate(self):
-        for channel in ('stable', 'beta'):
-            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as folder:
-                cache = Path(folder)
-                choice = cache / 'channel'
-                choice.write_text(channel)
-                item = self.image()  # Valve metadata may omit image.branch.
-                progress = '{"title":"Downloading SteamOS update","fraction":0.5}'
-                (cache / 'progress.json').write_text(progress)
+    def test_check_and_apply_use_the_same_catalog_even_with_stale_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder)
+            choice = cache / 'channel'
+            item = self.image()
+            unapproved = {**item['image'], 'buildid': '20261201.6121205'}
+            (cache / 'available.json').write_text(json.dumps({'channel': 'beta', 'candidate': {'image': unapproved}}))
+            (cache / 'pending.json').write_text(json.dumps(unapproved))
+            with patch.object(update, 'CACHE', cache), patch.object(update, 'Path', return_value=choice), \
+                    patch.object(update, 'reclaim_previous'), patch.object(update, 'stage') as stage:
+                choice.write_text('stable')
+                self.assertEqual(update.main(['check']), 7)
+                self.assertEqual(update.main([]), 7)
+                stage.assert_not_called()
+                choice.write_text('beta')
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(update.main(['check']), 0)
+                self.assertEqual(output.getvalue().strip(), item['image']['buildid'])
+                self.assertEqual(update.main([]), 0)
+                stage.assert_called_once_with(item, 'beta')
+                (cache / 'installed.json').write_text(json.dumps(unapproved))
+                self.assertEqual(update.main(['check']), 7)
+                self.assertEqual(update.main([]), 7)
+                stage.assert_called_once()
 
-                def check_while_staging(staged_item, staged_channel):
-                    self.assertEqual((staged_item, staged_channel), (item, channel))
-                    self.assertEqual(json.loads((cache / 'available.json').read_text()),
-                                     {'channel': channel, 'candidate': item})
-                    output = io.StringIO()
-                    with redirect_stdout(output):
-                        self.assertEqual(update.main(['check']), 0)
-                    self.assertEqual(output.getvalue().strip(), item['image']['buildid'])
-                    self.assertEqual((cache / 'progress.json').read_text(), progress)
-                    (cache / 'installed.json').write_text(json.dumps(item['image']))
-                    self.assertEqual(update.main(['check']), 7)
-                    (cache / 'pending.json').write_text(json.dumps(item['image']))
-                    self.assertEqual(update.main(['check']), 8)
-                    self.assertEqual((cache / 'progress.json').read_text(), progress)
-
-                with patch.object(update, 'CACHE', cache), patch.object(update, 'Path', return_value=choice), \
-                        patch.object(update, 'candidate', return_value=item) as candidate, \
-                        patch.object(update, 'reclaim_previous'), patch.object(update, 'stage', side_effect=check_while_staging):
-                    self.assertEqual(update.main([]), 0)
-                candidate.assert_called_once_with(channel)
-
-    def test_check_during_download_fetches_for_different_or_missing_cached_channel(self):
+    def test_concurrent_check_ignores_stale_cache_and_preserves_progress(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder)
             choice = cache / 'channel'
             choice.write_text('beta')
-            old = self.image('20260922.1')
-            old['image']['branch'] = 'beta'
-            new = self.image()
-            for cached in ({'channel': 'stable', 'candidate': old}, old):
-                with self.subTest(cached=cached), (cache / 'lock').open('a') as lock, \
-                        patch.object(update, 'CACHE', cache), patch.object(update, 'Path', return_value=choice), \
-                        patch.object(update, 'candidate', return_value=new) as candidate:
-                    (cache / 'available.json').write_text(json.dumps(cached))
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    output = io.StringIO()
-                    with redirect_stdout(output):
-                        self.assertEqual(update.main(['check']), 0)
-                    self.assertEqual(output.getvalue().strip(), new['image']['buildid'])
-                    candidate.assert_called_once_with('beta')
+            item = self.image()
+            progress = '{"title":"Downloading SteamOS update","fraction":0.5}'
+            (cache / 'progress.json').write_text(progress)
+            (cache / 'available.json').write_text('invalid cache from an older APK')
+            with (cache / 'lock').open('a') as lock, patch.object(update, 'CACHE', cache), \
+                    patch.object(update, 'Path', return_value=choice):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(update.main(['check']), 0)
+                self.assertEqual(output.getvalue().strip(), item['image']['buildid'])
+                (cache / 'pending.json').write_text(json.dumps(item['image']))
+                self.assertEqual(update.main(['check']), 8)
+                self.assertEqual((cache / 'progress.json').read_text(), progress)
 
     def test_duplicate_install_waits_for_current_install_and_reuses_staged_result(self):
         with tempfile.TemporaryDirectory() as folder:

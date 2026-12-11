@@ -21,6 +21,13 @@ FRAME_0511 = (
     'd64da87e72064815777ff956148ba548e445392d21ac4122b4a4c24b0e6370ae',
     ((0x5afbc, 34, 35), (0x5b010, 35, 34), (0x5b704, 35, 36), (0x5b764, 36, 35)),
 )
+# The public 0.5.11 rebuild changes build metadata while retaining the path
+# table and constructor sites of the earlier image.
+FRAME_0511_PUBLIC = (
+    'caa9927d21a8d2187dacc556386ea25acdd4c9f01099e2df8d996a0431e3b96f',
+    'c4d3305a86833acd707311a4e12c8011b7f9c7fb19025d9aabdc61f646b10a75',
+    FRAME_0511[2],
+)
 EMULATION = {'simulated_controller_type': 'oculus_touch', 'simulate_rendermodel': True, 'simulate_hmd': False}
 OLD_TYPE, NEW_TYPE = b'frame_controller\0', b'oculus_touch\0\0\0\0\0'
 
@@ -68,7 +75,8 @@ def prepare(binary, bindings, restore=False):
     data = binary.read_bytes()
     current = hashlib.sha256(data).hexdigest()
     original, patched, lengths = next(
-        (build for build in ((ORIGINAL, PATCHED, LENGTHS), FRAME_2194, FRAME_0511) if current in build[:2]),
+        (build for build in ((ORIGINAL, PATCHED, LENGTHS), FRAME_2194, FRAME_0511, FRAME_0511_PUBLIC)
+         if current in build[:2]),
         (None, None, ()),
     )
     known = original is not None

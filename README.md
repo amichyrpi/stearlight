@@ -99,6 +99,16 @@ the project for your game, your changes will be merged.
 You can find a list of all games tested on Stearlight OS, along with their
 compatibility ratings and known issues, in the [Standalone Compatibility](STANDALONE_COMPATIBILITY.md) file.
 
+Stearlight presents Steam and local games with a 43° center region and a
+lower-resolution surround. The center tile supports up to 26 pixels per degree.
+The effective density also depends on the headset's eye buffer size and field
+of view. Stearlight uses the headset's
+fixed-foveation preset when the presentation cannot fit both regions.
+VTOL VR also uses Valve's fixed foveation in its DXVK renderer when the
+SteamVR runtime includes the matching layer. A compatible native ARM64
+OpenXR/Vulkan game can use the same layer with Steam launch options
+`/opt/quest/with-fixed-foveation %command%`.
+
 ## Build the Quest APK
 
 The **Quest APK** workflow builds the complete standalone application for

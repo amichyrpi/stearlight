@@ -260,7 +260,8 @@ def stage_update_helpers(overlay, downloads):
         shutil.copy2(overlay / "usr/bin" / name, tools / name)
         # Only our loader boundary should run these glibc tools.
         (overlay / "usr/bin" / name).unlink()
-    for name in ("steam-os-update.py", "prepare-os-runtime.py", "activate-os-update.py", "optimize-streaming-shaders.py",
+    for name in ("steam-os-update.py", "steam_os_update_catalog.py", "prepare-os-runtime.py", "activate-os-update.py", "optimize-streaming-shaders.py",
+                 "stage-fixed-foveation.py",
                  "steamdeck-images.pem", "steamos-dev-images.pem",
                  "systemui-overlay-bridge.js", "roomview-bridge.js"):
         shutil.copy2(REPO / "packages/quest-runtime/linux" / name, quest / name)
@@ -455,6 +456,8 @@ def main():
     for name in ("proton-game-launcher.py", "proton-runtime-entry.sh", "audio-namespace-launcher.sh",
                  "standable-host.py", "prepare-standable.py"):
         shutil.copyfile(linux / name, quest / name)
+    shutil.copyfile(linux / "with-fixed-foveation", quest / "with-fixed-foveation")
+    (quest / "with-fixed-foveation").chmod(0o755)
     # Optional separately built bridge. Proprietary Standable assets remain
     # installed by Steam; a private SDK dependency can be supplied explicitly.
     destination = quest / "standable"
@@ -475,7 +478,7 @@ def main():
     run("aarch64-linux-gnu-gcc", "-O2", linux / "compositor-launcher.c", "-o", quest / "vrcompositor-launcher")
     dbus_flags = subprocess.check_output(["pkg-config", "--cflags", "dbus-1"], text=True).split()
     run("aarch64-linux-gnu-g++", "-O2", "-std=c++17", "-pthread", "-DQUEST_SERVICES_EMBEDDED", *dbus_flags,
-        f"-I{REPO / 'packages/openvr/headers'}", linux / "runtime-monitor.cpp",
+        f"-I{includes}", f"-I{REPO / 'packages/openvr/headers'}", linux / "runtime-monitor.cpp",
         linux / "bluetooth-bridge.cpp", f"-L{root / 'opt/steamvr/bin/linuxarm64'}", "-lopenvr_api",
         f"-L{root / 'usr/lib/aarch64-linux-gnu'}",
         f"-Wl,-rpath-link,{root / 'usr/lib/aarch64-linux-gnu'}",
@@ -483,6 +486,10 @@ def main():
         "-l:libdbus-1.so.3", "-l:libX11.so.6", "-Wl,--allow-shlib-undefined",
         "-Wl,-rpath,/opt/steamvr/bin/linuxarm64", "-o", quest / "runtime-monitor")
     (quest / "bluetooth-bridge").unlink(missing_ok=True)
+    run("aarch64-linux-gnu-g++", "-O2", "-std=c++17",
+        f"-I{REPO / 'packages/openvr/headers'}", linux / "headset-benchmark-probe.cpp",
+        f"-L{root / 'opt/steamvr/bin/linuxarm64'}", "-lopenvr_api",
+        "-Wl,-rpath,/opt/steamvr/bin/linuxarm64", "-o", quest / "headset-benchmark-probe")
     (driver / "driver.vrdrivermanifest").write_text(json.dumps(
         {"alwaysActivate": True, "name": "stearlight-quest", "directory": "", "resourceOnly": False}))
     shutil.copy2(root / "opt/steamvr/drivers/stearlight-fake/resources/frame_hmd_additional.vrsettings",

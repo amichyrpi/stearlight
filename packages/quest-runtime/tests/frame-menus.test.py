@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import runpy
 from unittest.mock import patch
 from unittest.mock import Mock
 
@@ -263,13 +264,33 @@ class FrameMenusTests(unittest.TestCase):
             self.frame.call('focus-window', {'window_id': window['window_id']})
 
     def test_only_the_native_performance_tab_gate_changes(self):
-        gate = '(!pr||(0,Mt.j3)(!0).IN_GAMESCOPE)&&X'
-        source = gate + ';tab("#QuickAccess_Tab_Perf_Title");other.IN_GAMESCOPE'
-        result = menus.enable_performance_tab(source)
-        self.assertIn('IN_GAMESCOPE||(0,Mt.j3)(!0).ON_FRAME', result)
-        self.assertTrue(result.endswith('other.IN_GAMESCOPE'))
-        self.assertEqual(menus.enable_performance_tab(result), result)
-        self.assertEqual(menus.enable_performance_tab(gate), gate)
+        for config in ('(0,Mt.j3)(!0)', 'Ct(!0)', 'N.TS'):
+            with self.subTest(config=config):
+                gate = f'(!pr||{config}.IN_GAMESCOPE)&&X'
+                source = gate + ';tab("#QuickAccess_Tab_Perf_Title");other.IN_GAMESCOPE'
+                result = menus.enable_performance_tab(source)
+                self.assertIn(f'IN_GAMESCOPE||{config}.ON_FRAME', result)
+                self.assertTrue(result.endswith('other.IN_GAMESCOPE'))
+                self.assertEqual(menus.enable_performance_tab(result), result)
+                self.assertEqual(menus.enable_performance_tab(gate), gate)
+
+    def test_vite_performance_gate_requires_unambiguous_bindings(self):
+        with patch.object(sys, 'path', [str(path.parent), *sys.path]):
+            patch_vite = runpy.run_path(str(path.with_name('prepare-desktop-ui.py')))['patch_vite']
+        gate = b'(!pr||N.TS.IN_GAMESCOPE)&&X;tab("#QuickAccess_Tab_Perf_Title");'
+        api = (b'SteamOSManager.SetUserPassword#1 Updated Steam Version Info: '
+               b'.SendMsgSetSteamVRPath=a})(Api||={});'
+               b'async UpdateSystemInfo(){this.m_systemInfoPromise=SteamClient.System.GetSystemInfo();')
+        store = (b'var p=class e{x;SystemPerfStore=X;OnStateChanged(data){let d=State.deserializeBinary(data);}'
+                 b'CreateSettingsUpdateRequest(next=null){let request=new Update;}};')
+        for data in (gate, gate + api, gate + api + store * 2):
+            with self.subTest(data=data):
+                result = patch_vite(data, b'prefix\n')
+                self.assertIn(gate, result)
+                self.assertNotIn(b'__stearlightFramePerf?.(', result)
+        result = patch_vite(gate + api + store, b'prefix\n')
+        self.assertIn(b'IN_GAMESCOPE||N.TS.ON_FRAME', result)
+        self.assertIn(b'__stearlightFramePerf?.(State,Update);', result)
 
     def test_frame_playspace_artwork_preserves_native_action_and_other_icons(self):
         mapping = 'case f.YZ.BZ:return(0,e.jsx)(V.Recenter,{});case f.YZ.yD:return(0,e.jsx)(V.Playspace,{})'

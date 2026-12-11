@@ -21,6 +21,7 @@ python3 packages/quest-runtime/tests/os-update-activation.test.py
 python3 packages/quest-runtime/tests/audio-queue.test.py
 python3 packages/quest-runtime/tests/audio-identity.test.py
 python3 packages/quest-runtime/tests/loading-boost.test.py
+g++ -std=c++17 -Ipackages/quest-runtime/app/src/main/cpp -fsyntax-only packages/quest-runtime/linux/quest_wsi.cpp
 python3 packages/quest-runtime/tests/wsi-events.test.py
 python3 packages/quest-runtime/tests/mountinfo-cache.test.py
 python3 packages/quest-runtime/tests/steam-input.test.py
