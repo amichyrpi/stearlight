@@ -31,13 +31,18 @@ library and installed runtime. The active backend is in
 `files/logs/chroot.log` if startup falls back.
 On older kernels, the chroot session supplies SteamVR's named semaphore
 operations and FEX's root-relative file lookup in userspace.
+During a rooted session, Android's system-wide phantom-process monitor is
+paused through its developer setting. The supervisor restores the previous
+setting when the session exits, including when Android force-stops the app.
+The VR server, compositor and native audio bridge receive a lower OOM score.
+Games and ordinary Linux processes start with normal OOM priority.
 
 CPU/GPU performance levels and refresh rates are negotiated through OpenXR,
 not fixed CPU cores or clocks. The generic ARM64 build and KGSL Turnip driver
 include A6xx and A7xx support. Color-passthrough capability is queried from
 OpenXR; the transparent camera style preserves color, while explicitly tinted
-Frame styles still apply their selected tint. No global Android process-limit
-or clock changes are required.
+Frame styles still apply their selected tint. PRoot needs no Android settings
+changes, and neither runtime changes device clocks.
 
 The Quest 3S startup fix has been confirmed on hardware. The KGSL allocation
 adapter retains the legacy allocation path and tries GPUOBJ allocation only

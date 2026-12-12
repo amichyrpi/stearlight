@@ -590,6 +590,8 @@ def main():
     except ValueError:
         report["features"]["os_build_metadata"] = result("fail", "Invalid installed build record")
     features = report["features"]
+    # Check the first Desktop launch before other probes let Steam settle.
+    run_check(features, "desktop_session", lambda: check_desktop(quest))
     try:
         check_features(quest, features)
     except (RuntimeError, ValueError, StopIteration, subprocess.SubprocessError) as error:
@@ -597,7 +599,6 @@ def main():
     run_check(features, "playspace_recenter", lambda: check_playspace(quest, args.recenter_wait))
     run_check(features, "performance_settings", lambda: check_performance(quest))
     run_check(features, "angular_foveation", lambda: check_foveation(quest))
-    run_check(features, "desktop_session", lambda: check_desktop(quest))
     run_check(features, "audio_server", lambda: check_audio_server(quest))
     save()
     if not args.features_only:

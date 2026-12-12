@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -25,6 +26,8 @@
 #define SETUP_FAILURE 125
 #define REPO "home/stearlight/.local/share/flatpak"
 #define DIRECTORY (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#define PHANTOM_SETTING " settings_enable_monitor_phantom_procs"
+#define SETTINGS "/system/bin/timeout -k 1 4 /system/bin/settings "
 
 static volatile sig_atomic_t stopping;
 
@@ -93,6 +96,66 @@ static int write_at(int directory, const char *path, const char *text) {
     ssize_t count = write(fd, text, bytes);
     close(fd);
     return count == (ssize_t)bytes ? 0 : -1;
+}
+
+static bool read_phantom_setting(char value[16]) {
+    FILE *query = popen(SETTINGS "get global" PHANTOM_SETTING " </dev/null", "r");
+    if (!query) return false;
+    bool read = fgets(value, 16, query) != NULL;
+    if (pclose(query) != 0 || !read) return false;
+    value[strcspn(value, "\r\n")] = '\0';
+    return true;
+}
+
+static bool disable_phantom_monitor(char previous[16]) {
+    if (!read_phantom_setting(previous)) {
+        fprintf(stderr, "Stearlight chroot: cannot read Android phantom monitor setting\n");
+        return false;
+    }
+    if (strcmp(previous, "null") && strcmp(previous, "true")) return false;
+    if (system(SETTINGS "put global" PHANTOM_SETTING " false </dev/null") != 0)
+        fprintf(stderr, "Stearlight chroot: cannot disable Android phantom monitor\n");
+    return true;
+}
+
+static void restore_phantom_monitor(const char *previous) {
+    char current[16];
+    if (!read_phantom_setting(current) || strcmp(current, "false")) return;
+    const char *restore = !strcmp(previous, "null")
+        ? SETTINGS "delete global" PHANTOM_SETTING " >/dev/null </dev/null"
+        : SETTINGS "put global" PHANTOM_SETTING " true </dev/null";
+    if (system(restore) != 0)
+        fprintf(stderr, "Stearlight chroot: cannot restore Android phantom monitor\n");
+}
+
+static void protect_services(int group, int owner) {
+    int fd = openat(group, "cgroup.procs", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    FILE *list = fdopen(fd, "r");
+    if (!list) { close(fd); return; }
+    int pid;
+    while (fscanf(list, "%d", &pid) == 1) {
+        if (pid <= 1) continue;
+        char path[64], name[64], score[16];
+        snprintf(path, sizeof(path), "/proc/%d", pid);
+        int process = open(path, DIRECTORY);
+        if (process < 0) continue;
+        if (!read_text(process, "comm", name, sizeof(name))) {
+            bool core = !strcmp(name, "vrserver\n") || !strcmp(name, "vrcompositor\n");
+            if (owner) {
+                char status[4096];
+                int parent;
+                core = !strncmp(name, "libquest_audio_", 15) &&
+                    !read_text(process, "status", status, sizeof(status));
+                const char *line = core ? strstr(status, "\nPPid:") : NULL;
+                core = line && sscanf(line + 6, "%d", &parent) == 1 && parent == owner;
+            }
+            if (core && !read_text(process, "oom_score_adj", score, sizeof(score)) && atoi(score) > -300)
+                write_at(process, "oom_score_adj", "-300");
+        }
+        close(process);
+    }
+    fclose(list);
 }
 
 static int directory_at(int root, const char *path) {
@@ -249,6 +312,10 @@ static void guest(int root, const struct identity *app, int gate, bool no_sysv) 
     char start;
     if (read(gate, &start, 1) != 1) _exit(SETUP_FAILURE);
     close(gate);
+    // Some root managers give their command tree full OOM immunity. Start
+    // the guest at normal priority and protect a few services by name.
+    if (write_at(AT_FDCWD, "/proc/self/oom_score_adj", "0"))
+        _exit(failed("resetting the Linux guest OOM priority"));
     int context = open("/proc/self/attr/current", O_WRONLY | O_CLOEXEC);
     if (context < 0 || fchdir(root) || chroot(".") || chdir("/home/stearlight"))
         _exit(failed("entering the Linux filesystem"));
@@ -329,7 +396,9 @@ int main(int argc, char **argv) {
     snprintf(membership, sizeof(membership), "0::/uid_%u/pid_%ld/%s\n", app.uid, owner, name);
     if (parent < 0 || mkdirat(parent, name, 0700)) return failed("creating the app process group");
     int group = directory_at(parent, name);
-    int result = SETUP_FAILURE, gate[2];
+    int result = SETUP_FAILURE, gate[2], phantom_lock = -1;
+    char previous_phantom[16];
+    bool phantom_changed = false;
     if (group < 0 || write_at(group, "cgroup.freeze", "0") ||
         prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) || pipe2(gate, O_CLOEXEC)) {
         failed("preparing session cleanup");
@@ -351,10 +420,25 @@ int main(int argc, char **argv) {
     }
     close(gate[0]);
     if (child > 0) {
+        // Settings.Global is shared across Android users. The lease owns
+        // its original value until the rooted session has fully exited.
+        phantom_lock = open("/data/system/stearlight-phantom.lock",
+                            O_CREAT | O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (phantom_lock >= 0) {
+            for (int attempt = 0; attempt < 30 && lease(process, 0); ++attempt) {
+                if (!flock(phantom_lock, LOCK_EX | LOCK_NB)) {
+                    phantom_changed = disable_phantom_monitor(previous_phantom);
+                    break;
+                }
+                if (errno != EWOULDBLOCK) break;
+                usleep(100000);
+            }
+        }
         snprintf(path, sizeof(path), "%d", child);
         if (lease(process, 0) && !write_at(group, "cgroup.procs", path) &&
             write(gate[1], "1", 1) == 1) {
             int exit_status;
+            unsigned ticks = 0;
             while (lease(process, 250)) {
                 pid_t exited = waitpid(child, &exit_status, WNOHANG);
                 if (exited == child) {
@@ -362,6 +446,10 @@ int main(int argc, char **argv) {
                     break;
                 }
                 if (exited < 0 && errno != EINTR) break;
+                if (ticks++ % 20 == 0) {
+                    protect_services(group, 0);
+                    protect_services(parent, (int)owner);
+                }
                 // Reap adopted service processes without consuming the leader's exit.
                 siginfo_t orphan = {0};
                 while (!waitid(P_ALL, 0, &orphan, WEXITED | WNOHANG | WNOWAIT) &&
@@ -378,6 +466,8 @@ int main(int argc, char **argv) {
     close(gate[1]);
     cleanup(group, membership);
 done:
+    if (phantom_changed) restore_phantom_monitor(previous_phantom);
+    if (phantom_lock >= 0) close(phantom_lock);
     if (group >= 0) close(group);
     if (unlinkat(parent, name, AT_REMOVEDIR)) failed("removing the app process group");
     return result;

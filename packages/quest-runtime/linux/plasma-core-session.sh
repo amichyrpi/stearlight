@@ -12,6 +12,7 @@ for attempt in {1..100};do
  [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
  sleep 0.1
 done
+ [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || exit 1
  /usr/bin/dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY
 fi
 # Use KDE's shipped splash and real startup stages. The desktop stage comes
@@ -23,17 +24,18 @@ cleanup() {
  wait "$splash" 2>/dev/null || true
 }
 trap cleanup EXIT
-for attempt in {1..30};do
- /usr/bin/dbus-send --session --print-reply --dest=org.kde.KSplash /KSplash \
-  org.kde.KSplash.setStage string:startPlasma >/dev/null 2>&1 && break
+stage_splash() {
+ /usr/bin/dbus-send --session --print-reply --reply-timeout=200 --dest=org.kde.KSplash /KSplash \
+  org.kde.KSplash.setStage "string:$1" >/dev/null 2>&1
+}
+for attempt in {1..12};do
+ stage_splash startPlasma && break
  sleep 0.1
 done
-/usr/bin/dbus-send --session --print-reply --dest=org.kde.KSplash /KSplash \
- org.kde.KSplash.setStage string:kcminit >/dev/null 2>&1 || true
+stage_splash kcminit || true
 "$desktop/usr/bin/kbuildsycoca6" --noincremental
 for stage in ksmserver wm;do
- /usr/bin/dbus-send --session --print-reply --dest=org.kde.KSplash /KSplash \
-  org.kde.KSplash.setStage "string:$stage" >/dev/null 2>&1 || true
+ stage_splash "$stage" || true
 done
 # The workspace, window manager and activity service supply the desktop.
 # Full login-session autostart exceeds Quest's Android child-process limit.
@@ -59,8 +61,7 @@ shell=$!
 for attempt in {1..100};do
  if /usr/bin/dbus-send --session --print-reply --dest=org.kde.plasmashell /PlasmaShell \
   org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1;then
-  /usr/bin/dbus-send --session --print-reply --dest=org.kde.KSplash /KSplash \
-   org.kde.KSplash.setStage string:ready >/dev/null 2>&1 || true
+  stage_splash ready || true
   break
  fi
  kill -0 "$shell" 2>/dev/null || break

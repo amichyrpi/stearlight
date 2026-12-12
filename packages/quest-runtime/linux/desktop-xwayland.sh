@@ -11,4 +11,8 @@ if [ "${STEARLIGHT_DESKTOP_GAMESCOPE:-0}" = 1 ] || [ "${STEARLIGHT_RENPY_SOFTWAR
     export XWAYLAND_NO_GLAMOR=1
     set -- -extension GLX "$@"
 fi
+# The readiness query can disconnect before KWin has joined the display.
+if [ "${STEARLIGHT_DESKTOP_GAMESCOPE:-0}" = 1 ]; then
+    set -- "$@" -noreset
+fi
 exec /usr/bin/Xwayland -shm "$@"

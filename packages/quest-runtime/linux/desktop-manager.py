@@ -106,9 +106,23 @@ class Manager:
         return name in self.processes and self.processes[name].poll() is None
 
     def ensure_display(self):
-        if not self.running('desktop'):
+        if self.running('desktop'):
+            display = self.wait_display(8)
+            if display:
+                return display
+            raise ValueError('The running desktop display is not responding')
+        for timeout in (6, 10):
             self.start('desktop', ['/bin/bash', '/opt/quest/desktop-headset.sh'])
-        deadline = time.monotonic() + 15
+            display = self.wait_display(timeout)
+            if display:
+                return display
+            # Gamescope can remain alive after its first Xwayland child exits.
+            # Retry a new display before any windows have been attached to it.
+            self.stop('desktop')
+        raise ValueError('The desktop display did not start')
+
+    def wait_display(self, timeout):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
                 log = (STATE / 'desktop.log').read_text(errors='replace')
@@ -116,13 +130,18 @@ class Manager:
                 display = re.search(r'Starting Xwayland on (:\d+)', log)
                 if (wayland and display and Path('/tmp/.X11-unix/X' + display[1][1:]).is_socket()
                     and (Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp/stearlight-runtime')) / wayland[1]).is_socket()):
-                    return {'DISPLAY': display[1], 'WAYLAND_DISPLAY': wayland[1]}
-            except OSError:
+                    # The socket exists before Xwayland accepts X11 clients.
+                    probe = subprocess.run(['/usr/bin/xset', 'q'],
+                                           env={**os.environ, 'DISPLAY': display[1]},
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
+                    if probe.returncode == 0:
+                        return {'DISPLAY': display[1], 'WAYLAND_DISPLAY': wayland[1]}
+            except (OSError, subprocess.TimeoutExpired):
                 pass
             if not self.running('desktop'):
                 break
             time.sleep(.1)
-        raise ValueError('The desktop display did not start')
+        return None
 
     def start(self, name, command, environment=None, connection=None):
         if self.running(name):
@@ -488,10 +507,16 @@ param={STATE}/xorg.%s.log
                         except (OSError, StopIteration):
                             pass
             else:
-                environment = self.ensure_display()
-                environment.update(SteamAppId='2000000000', SteamGameId='2000000000')
-                self.start('workspace', ['/bin/bash', '/opt/quest/desktop-session.sh', 'headset'],
-                           environment)
+                try:
+                    environment = self.ensure_display()
+                    environment.update(SteamAppId='2000000000', SteamGameId='2000000000')
+                    self.start('workspace', ['/bin/bash', '/opt/quest/desktop-session.sh', 'headset'],
+                               environment)
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    if not self.running('workspace'):
+                        MODE.unlink(missing_ok=True)
+                        self.reconcile()
+                    raise
                 # Selecting Desktop must also raise an existing workspace.
                 # Let Steam finish closing its launcher menu before raising
                 # the overlay; its completion otherwise steals focus back.
