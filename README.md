@@ -71,6 +71,15 @@ It includes:
 
 All clear for once! I hope it stays like this.
 
+## Rooted headsets
+
+Stearlight comes with built-in fixes and additional features for rooted headsets,
+including `Chroot` for improved performance and a fix that disables `Android's Phantom Process Killer`.
+
+`Chroot` does not replace `PRoot`. Both are integrated into a unified backend system
+that automatically selects the appropriate method based on your headset's root
+status. If your headset is rooted, Stearlight uses `Chroot`. Otherwise, it defaults to `PRoot`.
+
 ## Performance
 
 For a better VR experience, you will need to disable battery-saving
