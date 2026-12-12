@@ -46,7 +46,7 @@ class QuestBuildTest(unittest.TestCase):
     def apk(self, omit=None, corrupt=False):
         overlay = io.BytesIO()
         names = ('opt/quest/start-session.sh opt/quest/runtime-monitor opt/quest/libquest_vulkan.so '
-                 'opt/quest/headset-benchmark-probe '
+                 'opt/quest/headset-benchmark-probe opt/quest/libquest_native_semaphore.so opt/quest/libquest_fex_openat2.so '
                  'opt/quest/desktop-app-session.sh opt/quest/desktop-headset.sh opt/quest/desktop-xwayland.sh '
                  'opt/quest/desktop-ui-bridge.js opt/quest/desktop-icons/desktop.png '
                  'opt/quest/libquest_socket.so opt/quest/libquest_video.so opt/quest/libquest_streaming_drm.so '
@@ -90,6 +90,7 @@ class QuestBuildTest(unittest.TestCase):
                          'lib/arm64-v8a/libandroid-shmem.so', 'lib/arm64-v8a/libquest_audio_loader.so'):
                 archive.writestr(name, b'test')
             archive.writestr('lib/arm64-v8a/libproot_exec.so', b'PROOT_QUEST_ROBUST')
+            archive.writestr('lib/arm64-v8a/libquest_chroot.so', b'chroot')
             archive.writestr('assets/boot/clips.json', json.dumps({name: {'starts_ms': [0], 'duration_ms': 16} for name in ('startup', 'loop')}))
             for name in ('startup', 'loop'):
                 archive.writestr(f'assets/boot/{name}-0001.png', b'image')
@@ -126,7 +127,7 @@ class QuestBuildTest(unittest.TestCase):
                         'opt/quest/renpy/8.0.3/lib/py3-linux-aarch64/librenpython.so',
                         'opt/quest/renpy/8.0.3/lib/python3.9/encodings/__init__.pyc',
                         'opt/quest/desktop-headset.sh', 'opt/quest/desktop-xwayland.sh',
-                        'opt/quest/desktop-ui-bridge.js'):
+                        'opt/quest/desktop-ui-bridge.js', 'opt/quest/libquest_native_semaphore.so'):
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, 'Incomplete Quest runtime'):
                 package.verify(self.apk(omit=missing))
 

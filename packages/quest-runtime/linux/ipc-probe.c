@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <sys/shm.h>
 #include <stdint.h>
+#include <stdlib.h>
 static pthread_mutex_t *thread_mutex;
 static void *thread_owner(void *unused){(void)unused;return (void*)(long)pthread_mutex_lock(thread_mutex);}
 static int killed_owner(pthread_mutex_t *mutex){
@@ -26,12 +27,16 @@ static int killed_owner(pthread_mutex_t *mutex){
  printf("QUEST_IPC killed owner with blocked waiter=%d (%s), expected=%d\n",error,strerror(error),EOWNERDEAD);
  return bytes!=sizeof(error)||error!=EOWNERDEAD;
 }
-int main(void) {
- int gid=setgid(getgid()),uid=setuid(getuid());
- printf("QUEST_IPC unchanged identity setgid=%d setuid=%d\n",gid,uid);
- if(gid||uid)return 1;
+static int sysv_sharing(void) {
  int segment=shmget(IPC_PRIVATE,4096,IPC_CREAT|0600);
- if(segment<0){printf("QUEST_IPC SysV allocation failed errno=%d\n",errno);return 1;}
+ if(segment<0){
+  const char *no_sysv=getenv("STEARLIGHT_CHROOT_NO_SYSV_SHM");
+  if(errno==ENOSYS&&no_sysv&&!strcmp(no_sysv,"1")){
+   puts("QUEST_IPC native SysV shared memory unavailable; X11 uses socket transport");
+   return 0;
+  }
+  printf("QUEST_IPC SysV allocation failed errno=%d\n",errno);return 1;
+ }
  uint32_t *region=shmat(segment,NULL,0);
  if(region==(void*)-1){shmctl(segment,IPC_RMID,NULL);return 1;}
  *region=0;pid_t writer=fork();if(writer<0)return 1;
@@ -39,7 +44,12 @@ int main(void) {
  int writer_status;waitpid(writer,&writer_status,0);int shared_ok=*region==0x53544c52&&WIFEXITED(writer_status)&&WEXITSTATUS(writer_status)==0;
  shmdt(region);shmctl(segment,IPC_RMID,NULL);
  printf("QUEST_IPC SysV cross-process sharing=%s\n",shared_ok?"verified":"failed");
- if(!shared_ok)return 1;
+ return !shared_ok;
+}
+int main(void) {
+ int gid=setgid(getgid()),uid=setuid(getuid());
+ printf("QUEST_IPC unchanged identity setgid=%d setuid=%d\n",gid,uid);
+ if(gid||uid||sysv_sharing())return 1;
  struct robust_list_head *head=NULL;size_t size=0;
  long result=syscall(SYS_get_robust_list,0,&head,&size);
  printf("QUEST_IPC get_robust_list(self)=%ld errno=%d head=%p size=%zu\n",result,errno,(void*)head,size);

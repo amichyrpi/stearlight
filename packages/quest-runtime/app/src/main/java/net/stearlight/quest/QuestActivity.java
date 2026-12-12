@@ -25,6 +25,7 @@ public final class QuestActivity extends NativeActivity {
  static { System.loadLibrary("stearlight_quest"); }
  private final ScheduledExecutorService workers=Executors.newScheduledThreadPool(2);
  private volatile java.lang.Process linux;
+ private volatile boolean chrootLinux;
  private volatile boolean closing;
  private final AtomicBoolean starting=new AtomicBoolean();
  private volatile BatterySnapshot battery=new BatterySnapshot();
@@ -116,6 +117,11 @@ public final class QuestActivity extends NativeActivity {
  }
  private void killLinux(){
   java.lang.Process process=linux;if(process==null||!process.isAlive())return;
+  if(chrootLinux){
+   // The supervisor drains its private process group before returning.
+   try{process.getOutputStream().close();}catch(IOException error){Log.w("StearlightQuest","Cannot close chroot lease",error);}
+   return;
+  }
   // Android's Process.destroyForcibly() inherits destroy(), which sends TERM.
   // PRoot can inherit ART's blocked signals; use KILL for its owned session.
   try{
@@ -169,6 +175,17 @@ public final class QuestActivity extends NativeActivity {
    // OSTree's emulated hardlinks retain absolute Android paths. Android's
    // /data/user/0 and /data/data aliases must resolve in the desktop tracer too.
    File appRepository=new File(root,"home/stearlight/.local/share/flatpak");appRepository.mkdirs();
+   ProcessBuilder chroot=ChrootRuntime.launcher(getFilesDir(),nativeDir,android.os.Process.myPid());
+   if(chroot!=null){
+    // Supply only app-owned mountpoints for existing PRoot OSTree links.
+    String repository="files/rootfs/home/stearlight/.local/share/flatpak";
+    File data=new File(root,"data/user/"+(android.os.Process.myUid()/100000)+"/"+getPackageName()+"/"+repository);
+    if(!data.mkdirs()&&!data.isDirectory())chroot=null;
+    if(android.os.Process.myUid()/100000==0){
+     File legacy=new File(root,"data/data/"+getPackageName()+"/"+repository);
+     if(!legacy.mkdirs()&&!legacy.isDirectory())chroot=null;
+    }
+   }
    List<String> args=new ArrayList<>(Arrays.asList(nativeDir+"/libproot_exec.so","--kill-on-exit","--sysvipc","--link2symlink","-r",root.toString(),"-b","/dev","-b","/proc","-b","/sys","-b",tmp+":/tmp","-b",shm+":/dev/shm","-b",getStateDirectory()+":/run/stearlight/quest","-b",getStateDirectory()+"/proc-net:/proc/net","-w","/home/stearlight","/bin/bash","/opt/quest/start-session.sh"));
    args.addAll(args.indexOf("-w"),Arrays.asList("-b",appRepository+":"+appRepository,
        "-b",appRepository.getCanonicalPath()+":"+appRepository.getCanonicalPath()));
@@ -178,16 +195,56 @@ public final class QuestActivity extends NativeActivity {
    ProcessBuilder builder=new ProcessBuilder(args);Map<String,String> env=builder.environment();env.put("LD_LIBRARY_PATH",nativeDir);env.put("PROOT_LOADER",nativeDir+"/libproot_loader.so");env.put("PROOT_TMP_DIR",tmp.toString());env.remove("PROOT_NO_SECCOMP");env.put("PROOT_QUEST_ROBUST","1");env.put("TMPDIR","/tmp");env.put("HOME","/home/stearlight");env.put("USER","stearlight");env.put("LOGNAME","stearlight");env.put("PATH","/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");env.put("GLIBC_TUNABLES","glibc.pthread.rseq=0");
    builder.redirectErrorStream(true);builder.redirectOutput(new File(logs,"linux.log"));
    env.put("QUEST_NATIVE_PULSE","1");
+   File state=new File(getStateDirectory()),backend=new File(state,"linux-backend");
+   File rootStarted=new File(state,"chroot.started"),dashboard=new File(state,"dashboard.ready");
+   java.nio.file.Files.deleteIfExists(backend.toPath());
    while(!closing){
     status("Starting Stearlight OS");if(closing)return;
     int result;
-    try{audioServer.start(root,tmp,new File(getStateDirectory()),logs,new File(nativeDir,"libquest_audio_loader.so"));if(closing)return;linux=builder.start();result=linux.waitFor();}
+    boolean fallback=false;
+    try{
+     audioServer.start(root,tmp,state,logs,new File(nativeDir,"libquest_audio_loader.so"));if(closing)return;
+     boolean startedInChroot=false;
+     result=125;
+     if(chroot!=null){
+      java.nio.file.Files.deleteIfExists(rootStarted.toPath());
+      java.nio.file.Files.deleteIfExists(dashboard.toPath());
+      chroot.redirectErrorStream(true).redirectOutput(new File(logs,"linux.log"));
+      chrootLinux=true;
+      try{
+       linux=chroot.start();
+       status("Checking rooted Linux runtime");
+       if(ChrootRuntime.waitForStart(linux,rootStarted,20)){
+        java.nio.file.Files.write(backend.toPath(),"chroot\n".getBytes(StandardCharsets.US_ASCII));
+        long deadline=SystemClock.elapsedRealtime()+TimeUnit.MINUTES.toMillis(6);
+        while(!closing&&linux.isAlive()&&!dashboard.isFile()&&SystemClock.elapsedRealtime()<deadline)
+         linux.waitFor(250,TimeUnit.MILLISECONDS);
+        startedInChroot=dashboard.isFile();
+        if(startedInChroot)result=linux.waitFor();
+        else if(!linux.isAlive())result=linux.exitValue();
+       }
+      }catch(IOException unavailable){Log.w("StearlightQuest","Rooted runtime is unavailable",unavailable);}
+      finally{stopLinux();}
+      if(closing)return;
+      if(!startedInChroot&&result!=75){
+       File failureLog=new File(logs,"linux.log");
+       if(failureLog.isFile())java.nio.file.Files.move(failureLog.toPath(),new File(logs,"chroot.log").toPath(),
+           java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+       fallback=true;
+       chroot=null;
+      }
+     }
+     if(chroot==null&&!fallback){
+      chrootLinux=false;
+      java.nio.file.Files.write(backend.toPath(),"proot\n".getBytes(StandardCharsets.US_ASCII));
+      linux=builder.start();result=linux.waitFor();
+     }
+    }
     finally{audioServer.close();}
     if(closing)return;
-    // Only the Remote Desktop return asks for a fresh Linux/SteamVR session.
-    // PRoot's kill-on-exit has already stopped its owned service processes.
-    if(result!=75){status(result==78?"Linux IPC verification failed":"Stearlight stopped ("+result+")");break;}
-    status("Returning to Steam");
+    // Both supervisors stop their owned processes before the next session.
+    if(!fallback&&result!=75){status(result==78?"Linux IPC verification failed":"Stearlight stopped ("+result+")");break;}
+    status(fallback?"Rooted runtime unavailable; starting PRoot":"Returning to Steam");
     removeTree(tmp,tmp);removeTree(shm,shm);tmp.mkdirs();shm.mkdirs();
     startSocketRegistry(getStateDirectory());
    }

@@ -501,6 +501,11 @@ def main():
     (quest / "frame-session").write_text(session.replace(
         "export STEARLIGHT_FAKE_TRACKING=1", "export STEARLIGHT_FAKE_TRACKING=0"))
     (quest / "start-session.sh").write_text((linux / "start-session.sh").read_text())
+    run("aarch64-linux-gnu-gcc", "-O2", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+        linux / "native-semaphore.c", "-o", quest / "libquest_native_semaphore.so")
+    verify_musl_preload(quest / "libquest_native_semaphore.so", root)
+    run("aarch64-linux-gnu-gcc", "-O2", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+        linux / "fex-openat2.c", "-o", quest / "libquest_fex_openat2.so")
     shutil.copyfile(linux / "system-bus.conf", quest / "system-bus.conf")
     shutil.copyfile(linux / "audio.pa", quest / "audio.pa")
     shutil.copyfile(linux / "pipewire.conf", quest / "pipewire.conf")
@@ -558,6 +563,9 @@ def main():
     # Android permits exec from the APK's native library directory. The
     # bundled musl loader keeps audio scheduling outside the PRoot tracer.
     shutil.copyfile(root / "lib/ld-musl-aarch64.so.1", jni / "libquest_audio_loader.so")
+    android_cc = args.android_ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+    run(android_cc, "-O2", "-fPIE", "-pie", "-Wall", "-Wextra", "-Werror",
+        REPO / "packages/quest-runtime/app/src/main/cpp/chroot_session.c", "-o", jni / "libquest_chroot.so")
     for source, name in [("lib/libtalloc.so.2.5.0", "libtalloc.so"), ("lib/libandroid-shmem.so", "libandroid-shmem.so")]:
         shutil.copyfile(prefix / source, jni / name)
     run(sys.executable, REPO / "build_files/quest/build-proot.py",

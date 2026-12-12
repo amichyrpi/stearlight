@@ -14,6 +14,19 @@ python3 packages/quest-runtime/tests/clean-build.test.py
 python3 packages/quest-runtime/tests/chromium-download.test.py
 python3 tests/recovery-test.py
 python3 packages/quest-runtime/tests/rootfs-archive.test.py
+cc -std=c11 -Wall -Wextra -Werror -fsyntax-only packages/quest-runtime/app/src/main/cpp/chroot_session.c
+runtime_fixture=$(mktemp -d)
+trap 'rm -rf -- "$runtime_fixture"' EXIT
+cc -std=c11 -O2 -Wall -Wextra -Werror "-DQUEST_SEMAPHORE_PATH=\"$runtime_fixture/table\"" \
+    packages/quest-runtime/linux/native-semaphore.c packages/quest-runtime/tests/native-semaphore.test.c \
+    -o "$runtime_fixture/semaphore-test"
+"$runtime_fixture/semaphore-test"
+cc -std=c11 -O2 -Wall -Wextra -Werror -DQUEST_OPENAT2_TEST \
+    packages/quest-runtime/linux/fex-openat2.c packages/quest-runtime/tests/fex-openat2.test.c \
+    -o "$runtime_fixture/openat2-test"
+"$runtime_fixture/openat2-test" "$runtime_fixture"
+rm -rf -- "$runtime_fixture"
+trap - EXIT
 python3 packages/quest-runtime/tests/clock-bridge.test.py
 python3 packages/quest-runtime/tests/battery-snapshot.test.py
 python3 packages/quest-runtime/tests/steam-os-update.test.py

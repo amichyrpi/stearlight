@@ -1,6 +1,9 @@
 #!/bin/bash
 set -eu
 unset LD_LIBRARY_PATH LD_PRELOAD
+if [ "${STEARLIGHT_CHROOT_NO_SYSV_SHM:-0}" = 1 ];then
+ export LD_PRELOAD=/opt/quest/libquest_native_semaphore.so
+fi
 export HOME=/home/stearlight USER=stearlight LOGNAME=stearlight
 export HOSTNAME=frame
 export STEARLIGHT_QUEST_RUNTIME=1
@@ -82,7 +85,9 @@ printf '%s\n' 'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; xk
 # Android owns the display. Xvfb supplies X11 services to Valve's Linux clients;
 # the Quest Vulkan bridge supplies the GPU swapchain, independently of Xvfb.
 # This is the flat sharing monitor, independent of OpenXR's per-eye resolution.
-Xvfb :0 -screen 0 1280x720x24 -xkbdir /opt/frame-gamescope/share/X11/xkb -ac -nolisten tcp -noreset > /tmp/xvfb.log 2>&1 &
+xvfb_ipc=()
+if [ "${STEARLIGHT_CHROOT_NO_SYSV_SHM:-0}" = 1 ];then xvfb_ipc=(-extension MIT-SHM);fi
+Xvfb :0 -screen 0 1280x720x24 -xkbdir /opt/frame-gamescope/share/X11/xkb -ac -nolisten tcp -noreset "${xvfb_ipc[@]}" > /tmp/xvfb.log 2>&1 &
 xvfb_pid=$!
 trap 'kill ${wireplumber_pid:+"$wireplumber_pid"} ${pipewire_pid:+"$pipewire_pid"} "$desktop_pid" ${audio_pid:+"$audio_pid"} "$xvfb_pid" "$dbus_pid" 2>/dev/null || true' EXIT
 for attempt in $(seq 1 50);do
@@ -176,7 +181,7 @@ export VK_ICD_FILENAMES=/opt/quest/turnip_icd.json
 export STEAM_EXTRA_ARGS="${STEAM_EXTRA_ARGS:-} -cef-use-vulkan -noverifyfiles"
 export STEARLIGHT_FAKE_TRACKING=0
 printf '%s' 'Starting SteamVR and Steam' >/run/stearlight/quest/linux-status
-export LD_PRELOAD=/opt/quest/libquest_socket.so
-# PRoot's --kill-on-exit owns service cleanup. Avoid keeping another shell
-# alive while games add their FEX processes to Android's child-process limit.
+export LD_PRELOAD="/opt/quest/libquest_socket.so${LD_PRELOAD:+:$LD_PRELOAD}"
+# The active Linux supervisor owns service cleanup. Avoid keeping another
+# shell alive while games add their FEX processes to Android's process limit.
 exec /opt/quest/runtime-monitor --launch-session >/tmp/quest-runtime-monitor.log 2>&1

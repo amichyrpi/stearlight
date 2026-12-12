@@ -393,6 +393,8 @@ def main():
                 environment.get("STEARLIGHT_FEX_SIGNAL_FIX", "1") == "0")
         except (OSError, ValueError) as error:
             print(f"Quest FEX signal adapter unavailable: {error}", file=sys.stderr)
+    if environment.get("STEARLIGHT_LINUX_BACKEND") == "chroot":
+        environment["LD_PRELOAD"] = "/opt/quest/libquest_fex_openat2.so"
     os.execve(tool / "usr/bin/FEX", [str(tool / "usr/bin/FEX"), *command], environment)
 
 

@@ -505,6 +505,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--features-only", action="store_true")
+    parser.add_argument("--expect-backend", choices=("chroot", "proot"),
+                        help="Require the selected Linux backend")
     parser.add_argument("--recenter-wait", type=int, default=0, metavar="SECONDS",
                         help="Wait for a Playspace reset in the headset and verify renderer alignment")
     parser.add_argument("--stream-seconds", type=int, default=0, metavar="SECONDS",
@@ -541,8 +543,19 @@ def main():
         return int(any(row["status"] == "fail" for group in ("features", "games")
                        for row in report[group].values()))
 
+    def record_backend():
+        backend = quest.read(STATE + "linux-backend")
+        status = "pass" if backend in ("chroot", "proot") else "blocked"
+        if args.expect_backend and backend != args.expect_backend:
+            status = "fail"
+        report["features"]["linux_backend"] = result(
+            status, "Linux backend selected at app startup", actual=backend, expected=args.expect_backend)
+        return status != "fail"
+
     running = quest.adb_call("shell", "ps", "-A", "-o", "NAME").stdout.splitlines()
     if args.stream_seconds:
+        if not record_backend():
+            return finish()
         result_row = report["features"]
         if "vrlink" in running:
             run_check(result_row, "pcvr_decoder", lambda: check_stream(quest, args.stream_seconds))
@@ -569,6 +582,8 @@ def main():
         return finish()
     if start is not None:
         report["features"]["app_startup"]["dashboard_seconds"] = round(time.monotonic() - start, 2)
+    if not record_backend():
+        return finish()
     installed = quest.read("files/rootfs/home/stearlight/.cache/stearlight/os-update/installed.json")
     try:
         report["installed_os"] = json.loads(installed or "null")
