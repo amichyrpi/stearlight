@@ -128,16 +128,16 @@ class Quest:
                       "--kill-on-exit", "--sysvipc", "--link2symlink", "-r", root + "/rootfs",
                       *(value for mount in mounts for value in ("-b", mount)), "-w", "/home/stearlight"]
 
-    def adb_call(self, *args):
+    def adb_call(self, *args, timeout=40):
         return subprocess.run([*self.adb, *args], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=40)
+                              errors="replace", timeout=timeout)
 
     def shell(self, *args):
         return self.adb_call("shell", f"run-as {PACKAGE} sh -c " + shlex.quote(shlex.join(args)))
 
-    def guest(self, *args):
+    def guest(self, *args, timeout=40):
         command = self.env + " " + shlex.join([*self.proot, *args])
-        return self.adb_call("shell", f"run-as {PACKAGE} sh -c " + shlex.quote(command))
+        return self.adb_call("shell", f"run-as {PACKAGE} sh -c " + shlex.quote(command), timeout=timeout)
 
     def probe(self, *args):
         call = self.guest("/usr/bin/env", "VR_OVERRIDE=/opt/steamvr", "VR_CONFIG_PATH=/opt/steam/config",
@@ -463,7 +463,7 @@ def check_desktop(quest):
     for cycle in (1, 2):
         started = time.monotonic()
         try:
-            opened = quest.guest("/usr/bin/steamos-nested-desktop")
+            opened = quest.guest("/usr/bin/steamos-nested-desktop", timeout=90)
             if opened.returncode:
                 raise RuntimeError(f"Desktop launch {cycle} failed (exit {opened.returncode})")
             previous = {}
@@ -505,6 +505,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--features-only", action="store_true")
+    parser.add_argument("--expect-backend", choices=("chroot", "proot"),
+                        help="Require the selected Linux backend")
     parser.add_argument("--recenter-wait", type=int, default=0, metavar="SECONDS",
                         help="Wait for a Playspace reset in the headset and verify renderer alignment")
     parser.add_argument("--stream-seconds", type=int, default=0, metavar="SECONDS",
@@ -541,8 +543,19 @@ def main():
         return int(any(row["status"] == "fail" for group in ("features", "games")
                        for row in report[group].values()))
 
+    def record_backend():
+        backend = quest.read(STATE + "linux-backend")
+        status = "pass" if backend in ("chroot", "proot") else "blocked"
+        if args.expect_backend and backend != args.expect_backend:
+            status = "fail"
+        report["features"]["linux_backend"] = result(
+            status, "Linux backend selected at app startup", actual=backend, expected=args.expect_backend)
+        return status != "fail"
+
     running = quest.adb_call("shell", "ps", "-A", "-o", "NAME").stdout.splitlines()
     if args.stream_seconds:
+        if not record_backend():
+            return finish()
         result_row = report["features"]
         if "vrlink" in running:
             run_check(result_row, "pcvr_decoder", lambda: check_stream(quest, args.stream_seconds))
@@ -569,12 +582,16 @@ def main():
         return finish()
     if start is not None:
         report["features"]["app_startup"]["dashboard_seconds"] = round(time.monotonic() - start, 2)
+    if not record_backend():
+        return finish()
     installed = quest.read("files/rootfs/home/stearlight/.cache/stearlight/os-update/installed.json")
     try:
         report["installed_os"] = json.loads(installed or "null")
     except ValueError:
         report["features"]["os_build_metadata"] = result("fail", "Invalid installed build record")
     features = report["features"]
+    # Check the first Desktop launch before other probes let Steam settle.
+    run_check(features, "desktop_session", lambda: check_desktop(quest))
     try:
         check_features(quest, features)
     except (RuntimeError, ValueError, StopIteration, subprocess.SubprocessError) as error:
@@ -582,7 +599,6 @@ def main():
     run_check(features, "playspace_recenter", lambda: check_playspace(quest, args.recenter_wait))
     run_check(features, "performance_settings", lambda: check_performance(quest))
     run_check(features, "angular_foveation", lambda: check_foveation(quest))
-    run_check(features, "desktop_session", lambda: check_desktop(quest))
     run_check(features, "audio_server", lambda: check_audio_server(quest))
     save()
     if not args.features_only:

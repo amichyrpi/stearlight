@@ -157,10 +157,19 @@ if [ "${1:-remote}" = headset ];then
   XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP QT_QPA_PLATFORM QT_PLUGIN_PATH \
   QML_IMPORT_PATH QML2_IMPORT_PATH QT_QUICK_BACKEND QT_XCB_NO_MITSHM \
   FONTCONFIG_PATH FONTCONFIG_FILE LANG LC_ALL LANGUAGE VLC_PLUGIN_PATH SPA_PLUGIN_DIR STEARLIGHT_DESKTOP_INSTANCE
- exec "$desktop/usr/bin/kwin_wayland" --socket wayland-0 \
+ "$desktop/usr/bin/kwin_wayland" --socket wayland-0 \
   --x11-display "$DISPLAY" --width 1280 --height 800 --no-lockscreen \
-  -qwindowicon /opt/quest/desktop-icons/desktop.png \
-  --exit-with-session /opt/quest/plasma-core-session.sh
+  -qwindowicon /opt/quest/desktop-icons/desktop.png &
+ kwin=$!
+ # KWin can publish its Wayland socket before its startup animation finishes.
+ # Bring up Plasma on that socket without waiting for the first desktop frame.
+ /opt/quest/plasma-core-session.sh &
+ plasma=$!
+ trap 'kill "$kwin" "$plasma" 2>/dev/null || true' EXIT
+ trap 'exit 143' TERM
+ trap 'exit 130' INT
+ wait -n "$kwin" "$plasma"
+ exit $?
 fi
 export DBUS_SESSION_BUS_ADDRESS=$("$desktop/usr/bin/dbus-daemon" --session --fork --print-address)
 exec /opt/quest/plasma-core-session.sh remote

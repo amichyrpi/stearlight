@@ -1,7 +1,7 @@
 # Quest runtime
 
 This target bundles the ARM64 Stearlight rootfs and runs its Linux programs
-through PRoot. Turnip detects the headset's Adreno GPU through KGSL; shared DMA-BUF images
+through PRoot or native chroot. Turnip detects the headset's Adreno GPU through KGSL; shared DMA-BUF images
 are submitted to the two OpenXR eye swapchains. Valve's runtime owns the UI.
 
 Hardware checks have verified native Linux GPU commands, separate stereo
@@ -22,12 +22,27 @@ controllers. Headset identity is published in `files/state/headset-profile`;
 the existing tracking wire layout is unchanged. Unknown headsets use OpenXR's
 recommended eye size rather than being identified as a Quest 2.
 
+On each app launch, Stearlight checks the installed root manager for access.
+When the headset can start a private chroot session, the Linux runtime
+runs there under Stearlight's Android app identity. Unavailable or denied root
+and failed chroot startup fall back to PRoot. Both use the same Steam account,
+library and installed runtime. The active backend is in
+`files/state/linux-backend`. The chroot attempt log is saved as
+`files/logs/chroot.log` if startup falls back.
+On older kernels, the chroot session supplies SteamVR's named semaphore
+operations and FEX's root-relative file lookup in userspace.
+During a rooted session, Android's system-wide phantom-process monitor is
+paused through its developer setting. The supervisor restores the previous
+setting when the session exits, including when Android force-stops the app.
+The VR server, compositor and native audio bridge receive a lower OOM score.
+Games and ordinary Linux processes start with normal OOM priority.
+
 CPU/GPU performance levels and refresh rates are negotiated through OpenXR,
 not fixed CPU cores or clocks. The generic ARM64 build and KGSL Turnip driver
 include A6xx and A7xx support. Color-passthrough capability is queried from
 OpenXR; the transparent camera style preserves color, while explicitly tinted
-Frame styles still apply their selected tint. No global Android process-limit
-or clock changes are required.
+Frame styles still apply their selected tint. PRoot needs no Android settings
+changes, and neither runtime changes device clocks.
 
 The Quest 3S startup fix has been confirmed on hardware. The KGSL allocation
 adapter retains the legacy allocation path and tries GPUOBJ allocation only
@@ -43,6 +58,7 @@ For a stuck startup, testers can collect diagnostics without root:
 ```sh
 adb shell getprop ro.product.model
 adb shell run-as net.stearlight.quest cat files/state/headset-profile
+adb shell run-as net.stearlight.quest cat files/state/linux-backend
 adb shell run-as net.stearlight.quest cat files/state/linux-status
 adb shell run-as net.stearlight.quest cat files/logs/linux.log > linux.log
 adb logcat -d -s StearlightXR StearlightGPU StearlightQuest > android.log
@@ -67,8 +83,8 @@ adapters. The first repair may require internet; a verified cached package can
 be reused offline.
 
 The Linux guest identifies itself as `frame` in Steam settings, Remote Play
-and desktop applications. Its PRoot adapter changes only the guest's uname
-nodename; Android's hostname and the real kernel version stay unchanged.
+and desktop applications. PRoot adapts the guest's uname nodename, and
+chroot sets it in a private hostname namespace.
 
 The app's PRoot adapter tracks real guest robust-mutex lists and handles owner
 death, including an owner killed while another process is waiting. It handles

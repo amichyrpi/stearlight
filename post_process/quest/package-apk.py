@@ -27,7 +27,7 @@ def verify(apk):
         for name in ('AndroidManifest.xml', 'classes.dex', 'assets/boot/clips.json',
                      'assets/quest-dependencies.json', 'lib/arm64-v8a/libstearlight_quest.so',
                      'lib/arm64-v8a/libopenxr_loader.so', 'lib/arm64-v8a/libproot_exec.so',
-                     'lib/arm64-v8a/libproot_loader.so', 'lib/arm64-v8a/libtalloc.so',
+                     'lib/arm64-v8a/libproot_loader.so', 'lib/arm64-v8a/libquest_chroot.so', 'lib/arm64-v8a/libtalloc.so',
                      'lib/arm64-v8a/libandroid-shmem.so', 'lib/arm64-v8a/libquest_audio_loader.so'):
             if archive.getinfo(name).file_size == 0:
                 raise ValueError('Empty APK entry: ' + name)
@@ -63,6 +63,7 @@ def verify(apk):
             'opt/quest/libquest_mango_sensors.so',
             'opt/quest/start-session.sh', 'opt/quest/runtime-monitor', 'opt/quest/libquest_vulkan.so',
             'opt/quest/headset-benchmark-probe',
+            'opt/quest/libquest_native_semaphore.so', 'opt/quest/libquest_fex_openat2.so',
             'opt/quest/libquest_socket.so', 'opt/quest/libquest_video.so', 'opt/quest/libquest_streaming_drm.so',
             'opt/quest/libquest_gamepad_aarch64.so', 'opt/quest/libquest_gamepad_x86_64.so',
             'opt/quest/libquest_audio_identity.so',

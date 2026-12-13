@@ -25,6 +25,7 @@ fi
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
 printf '%s\n' 'Standalone Stearlight OS APK for the Quest platform, supporting Quest 2, Quest 3 and Quest 3S. Download stearlight-quest.apk and sideload it, then open Stearlight OS from the app library.' \
+  '' '**Unified PRoot and chroot runtime.** The same APK checks for root every time Stearlight opens. It uses native chroot when root is granted and chroot can start. PRoot handles unrooted headsets and takes over if root is denied or chroot startup fails. Both modes use the same Steam account and game library.' \
   '' 'Includes the Linux rootfs, SteamVR, KDE, GPU drivers and adapters. No PC launcher is required after installation.' \
   '' "[Build log](https://github.com/$GH_REPO/actions/runs/${GITHUB_RUN_ID:?}) | [Source](https://github.com/$GH_REPO/tree/$GITHUB_SHA)" > "$notes"
 if gh release view continuous >/dev/null 2>&1; then

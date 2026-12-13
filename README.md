@@ -71,6 +71,21 @@ It includes:
 
 All clear for once! I hope it stays like this.
 
+## Rooted headsets
+
+Stearlight comes with built-in fixes and additional features for rooted headsets,
+including `Chroot` for improved performance and a fix that disables `Android's Phantom Process Killer`.
+
+**Grant root access with Singularity Magisk**
+
+1. Open **Stearlight OS** once from the Quest app library so it can request root access.
+2. Open **Singularity Magisk**, go to the **Superuser** tab, and enable access for **Stearlight OS**.
+3. Quit and reopen **Stearlight OS** to start with the new permission.
+
+The same APK checks for root every time Stearlight opens. It uses chroot when
+root access is granted and chroot starts successfully. PRoot handles unrooted
+headsets, denied root access, and failed chroot startup.
+
 ## Performance
 
 For a better VR experience, you will need to disable battery-saving

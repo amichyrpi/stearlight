@@ -8,7 +8,9 @@ import tempfile
 source = Path(__file__).resolve().parents[1] / "linux/lsof-launcher.c"
 with tempfile.TemporaryDirectory() as work:
     binary = Path(work) / "lsof"
+    registry = Path(work) / "tcp"
     subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", str(source),
+                    f'-DQUEST_TCP_REGISTRY="{registry}"', '-DPROC_TCP_TABLE="/dev/null"',
                     "-o", str(binary)], check=True)
     server = subprocess.Popen(["python3", "-u", "-c", """
 import socket, sys
@@ -17,11 +19,14 @@ s.bind(('127.0.0.1', 0))
 s.listen()
 print(s.getsockname()[1], flush=True)
 c, _ = s.accept()
+print('accepted', flush=True)
 sys.stdin.read()
 """], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         port = int(server.stdout.readline())
         with socket.create_connection(("127.0.0.1", port)) as client:
+            assert server.stdout.readline().strip() == "accepted"
+            registry.write_bytes(Path("/proc/net/tcp").read_bytes())
             output = subprocess.check_output([str(binary), "-P", "-F", "upnR",
                 "-i", f"TCP@127.0.0.1:{port}"], text=True)
             owners = {}
@@ -42,4 +47,4 @@ sys.stdin.read()
             assert f"{remote}->{local}" in owners[server.pid]["endpoints"], output
     finally:
         server.communicate(timeout=5)
-print("Live socket owner, parent, UID and both endpoint checks passed")
+print("Registry socket owner, parent, UID and both endpoint checks passed")
