@@ -636,7 +636,11 @@ def client(operation, **args):
     request = urllib.request.Request(f'http://127.0.0.1:{PORT}/',
         data=json.dumps({'operation': operation, **args}).encode(),
         headers={'Authorization': 'Bearer ' + TOKEN.read_text().strip(), 'Content-Type': 'application/json'})
-    result = json.load(urllib.request.urlopen(request, timeout=30))
+    # Desktop launch includes the Gaming Mode handoff, display retries and
+    # process cleanup. Keep the launcher alive for the complete operation.
+    timeout = 75 if operation in ('start', 'launch-app', 'remote-start', 'remote-reserve') else 30
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        result = json.load(response)
     if not result['ok']:
         raise RuntimeError(result['error'])
     return result['value']

@@ -128,16 +128,16 @@ class Quest:
                       "--kill-on-exit", "--sysvipc", "--link2symlink", "-r", root + "/rootfs",
                       *(value for mount in mounts for value in ("-b", mount)), "-w", "/home/stearlight"]
 
-    def adb_call(self, *args):
+    def adb_call(self, *args, timeout=40):
         return subprocess.run([*self.adb, *args], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=40)
+                              errors="replace", timeout=timeout)
 
     def shell(self, *args):
         return self.adb_call("shell", f"run-as {PACKAGE} sh -c " + shlex.quote(shlex.join(args)))
 
-    def guest(self, *args):
+    def guest(self, *args, timeout=40):
         command = self.env + " " + shlex.join([*self.proot, *args])
-        return self.adb_call("shell", f"run-as {PACKAGE} sh -c " + shlex.quote(command))
+        return self.adb_call("shell", f"run-as {PACKAGE} sh -c " + shlex.quote(command), timeout=timeout)
 
     def probe(self, *args):
         call = self.guest("/usr/bin/env", "VR_OVERRIDE=/opt/steamvr", "VR_CONFIG_PATH=/opt/steam/config",
@@ -463,7 +463,7 @@ def check_desktop(quest):
     for cycle in (1, 2):
         started = time.monotonic()
         try:
-            opened = quest.guest("/usr/bin/steamos-nested-desktop")
+            opened = quest.guest("/usr/bin/steamos-nested-desktop", timeout=90)
             if opened.returncode:
                 raise RuntimeError(f"Desktop launch {cycle} failed (exit {opened.returncode})")
             previous = {}

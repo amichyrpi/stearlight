@@ -17,7 +17,7 @@ python3 packages/quest-runtime/tests/rootfs-archive.test.py
 cc -std=c11 -Wall -Wextra -Werror -fsyntax-only packages/quest-runtime/app/src/main/cpp/chroot_session.c
 runtime_fixture=$(mktemp -d)
 trap 'rm -rf -- "$runtime_fixture"' EXIT
-cc -std=c11 -O2 -Wall -Wextra -Werror "-DQUEST_SEMAPHORE_PATH=\"$runtime_fixture/table\"" \
+cc -std=c11 -O2 -Wall -Wextra -Werror -DQUEST_SEMAPHORE_TEST "-DQUEST_SEMAPHORE_PATH=\"$runtime_fixture/table\"" \
     packages/quest-runtime/linux/native-semaphore.c packages/quest-runtime/tests/native-semaphore.test.c \
     -o "$runtime_fixture/semaphore-test"
 "$runtime_fixture/semaphore-test"
@@ -107,3 +107,4 @@ python3 packages/quest-runtime/tests/capture-matrix-abi.test.py
 python3 packages/quest-runtime/tests/network-bridge.test.py
 python3 packages/quest-runtime/tests/network-interfaces.test.py
 python3 packages/quest-runtime/tests/socket-registry.test.py
+python3 packages/quest-runtime/tests/lsof-launcher.test.py

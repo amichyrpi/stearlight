@@ -6,13 +6,25 @@ if [ "${1:-}" = remote ];then
 fi
 if [ "${XDG_SESSION_TYPE:-}" = wayland ];then
 export WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland
-# KWin's exit-with-session child inherits the outer display environment.
-# Connect the workspace to the nested compositor after its socket is ready.
-for attempt in {1..100};do
- [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
- sleep 0.1
-done
- [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || exit 1
+# A killed KWin can leave its socket file behind. Wait for a listener.
+/usr/bin/python3 - "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" <<'PY'
+import socket
+import sys
+import time
+
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(0.1)
+        try:
+            connection.connect(sys.argv[1])
+        except OSError:
+            time.sleep(0.1)
+        else:
+            break
+else:
+    sys.exit('KWin did not accept connections on its Wayland socket')
+PY
  /usr/bin/dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY
 fi
 # Use KDE's shipped splash and real startup stages. The desktop stage comes

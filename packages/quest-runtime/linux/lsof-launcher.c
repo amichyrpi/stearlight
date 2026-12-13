@@ -7,6 +7,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifndef QUEST_TCP_REGISTRY
+#define QUEST_TCP_REGISTRY "/run/stearlight/quest/proc-net/tcp"
+#endif
+#ifndef PROC_TCP_TABLE
+#define PROC_TCP_TABLE "/proc/net/tcp"
+#endif
 // Steam validates both ends of its CEF loopback transport. Read the actual
 // socket inodes, descriptors, UID and parent PID without a shell/fork pipeline
 // under PRoot. All other lsof queries use the original GNU binary.
@@ -20,7 +26,9 @@ static int paired(void){
  return 0;
 }
 static int table(unsigned port){
- FILE* f=fopen("/proc/net/tcp","r");if(!f)return -1;
+ FILE* f=fopen(QUEST_TCP_REGISTRY,"r");
+ if(!f)f=fopen(PROC_TCP_TABLE,"r");
+ if(!f)return -1;
  char* line=NULL;size_t length=0;count=0;
  while(getline(&line,&length,f)>0){
   struct endpoint e;unsigned state,uid;
