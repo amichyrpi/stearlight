@@ -41,12 +41,15 @@ ln -sf /opt/quest/desktop-manager.py /usr/local/bin/stearlight-desktop
 ln -sf /opt/quest/desktop-launcher.sh /usr/bin/steamos-nested-desktop
 mkdir -p /usr/share/applications
 if [ -f "$desktop/usr/share/applications/steam.desktop" ];then
- sed -i 's|^Exec=/usr/bin/steam |Exec=env LD_LIBRARY_PATH=/opt/steam/steamrtarm64/libs:/opt/steam/steamrtarm64 /opt/steam/steamrtarm64/steam |' \
+ ln -sf /opt/quest/desktop-steam.sh /usr/bin/steam
+ sed -i -E 's#^Exec=env LD_LIBRARY_PATH=[^ ]+ /opt/steam/steamrtarm64/steam( |$)#Exec=/usr/bin/steam\1#' \
   "$desktop/usr/share/applications/steam.desktop"
 fi
-if [ -d "$desktop/usr/share/wallpapers" ] && [ ! -e /usr/share/wallpapers ];then
- ln -s "$desktop/usr/share/wallpapers" /usr/share/wallpapers
-fi
+for directory in wallpapers kio_filenamesearch kio_desktop;do
+ if [ -d "$desktop/usr/share/$directory" ] && [ ! -e "/usr/share/$directory" ];then
+  ln -s "$desktop/usr/share/$directory" "/usr/share/$directory"
+ fi
+done
 for setting in headset wifi bluetooth;do
  case "$setting" in
   headset) name='Headset Settings';icon=preferences-system;;

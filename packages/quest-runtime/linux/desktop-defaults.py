@@ -46,6 +46,16 @@ def configure_appearance(settings):
         splash_config.set('KSplash', 'Theme', theme)
         write(splash, splash_config)
 
+    dolphin = settings / 'dolphinrc'
+    config = read(dolphin)
+    if not config.has_option('General', 'StearlightFullMenuInitialized'):
+        for section in ('General', 'MainWindow'):
+            if not config.has_section(section):
+                config.add_section(section)
+        config.set('MainWindow', 'MenuBar', 'Enabled')
+        config.set('General', 'StearlightFullMenuInitialized', 'true')
+        write(dolphin, config)
+
 
 def install_desktop_entries(home, desktop):
     shortcut = home / 'Desktop/Return.desktop'
@@ -65,6 +75,12 @@ def install_desktop_entries(home, desktop):
         if old_default:
             legacy.unlink()
 
+    steam_shortcut = home / 'Desktop/Steam.desktop'
+    steam_entry = desktop / 'usr/share/applications/steam.desktop'
+    if steam_entry.is_file() and not steam_shortcut.exists() and not steam_shortcut.is_symlink():
+        steam_shortcut.write_bytes(steam_entry.read_bytes())
+        steam_shortcut.chmod(0o755)
+
     for application in ('org.kde.dolphin', 'org.kde.konsole', 'systemsettings'):
         filename = application + '.desktop'
         target = home / 'Desktop' / filename
@@ -73,9 +89,35 @@ def install_desktop_entries(home, desktop):
             target.unlink()
 
 
+def install_game_shortcuts(home, steam=Path('/opt/steam')):
+    for manifest in (steam / 'steamapps').glob('appmanifest_*.acf'):
+        appid = manifest.stem.removeprefix('appmanifest_')
+        if not re.fullmatch(r'[0-9]+', appid):
+            continue
+        # Steam provides library art for visible titles. Compatibility tools and
+        # redistributables also have manifests but don't have this artwork.
+        icon = steam / 'appcache/librarycache' / appid / 'library_600x900.jpg'
+        shortcut = home / 'Desktop' / ('Steam-' + appid + '.desktop')
+        if not icon.is_file() or shortcut.exists() or shortcut.is_symlink():
+            continue
+        try:
+            data = manifest.read_text(encoding='utf-8-sig')
+        except (OSError, UnicodeError):
+            continue
+        name = re.search(r'^\s*"name"\s+"([^\r\n]+)"\s*$', data, re.MULTILINE | re.IGNORECASE)
+        installed = re.search(r'^\s*"StateFlags"\s+"([0-9]+)"', data, re.MULTILINE | re.IGNORECASE)
+        if not name or not installed or not int(installed[1]) & 4:
+            continue
+        title = name[1].replace(r'\\"', '"')
+        shortcut.write_text(f'[Desktop Entry]\nType=Application\nName={title}\nIcon={icon}\n'
+                            f'Exec=/usr/bin/steam steam://rungameid/{appid}\n', encoding='utf-8')
+        shortcut.chmod(0o755)
+
+
 def configure(home, settings, desktop=Path('/opt/stearlight-desktop')):
     configure_appearance(settings)
     install_desktop_entries(home, desktop)
+    install_game_shortcuts(home)
     face = home / '.face.icon'
     source = desktop / 'usr/share/pixmaps/steamos.png'
     legacy = desktop / 'usr/share/steamos/steam_icon.png'

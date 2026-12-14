@@ -70,6 +70,17 @@ public:
 static volatile sig_atomic_t stopping = 0;
 static void stop(int) { stopping = 1; }
 
+static bool sendSteamCommand(const std::string& request) {
+    // Holding a read endpoint prevents an exiting client from causing SIGPIPE.
+    int pipe = open("/home/stearlight/.steam/steam.pipe", O_RDWR|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    if (pipe < 0) return false;
+    struct stat info{};
+    bool sent = fstat(pipe, &info) == 0 && S_ISFIFO(info.st_mode) &&
+        write(pipe, request.data(), request.size()) == static_cast<ssize_t>(request.size());
+    close(pipe);
+    return sent;
+}
+
 // Own Steam's launcher directly: shell polling otherwise forks transient
 // helpers on every check, exceeding Android's process budget during games.
 class Session {
@@ -181,6 +192,10 @@ public:
                 if(kind=="remote")stopClient();
                 std::puts("QUEST_DESKTOP_MODE_READY");
             }
+            // The desktop launcher can switch the running client to its
+            // ordinary desktop UI. Reap the old PID so Steam can reuse it.
+            int status;
+            if(client>0 && waitpid(client,&status,WNOHANG)==client)client=-1;
             if(desktopAudioReady){FILE* ready=std::fopen("/run/stearlight/quest/desktop-mode.ready","w");if(ready)std::fclose(ready);}
             return true;
         }
@@ -239,6 +254,7 @@ int main(int argc, char** argv) {
     unlink(passthrough);
     unlink(streamRoomView);
     auto* settings = vr::VRSettings();
+    settings->SetBool("dashboard", "expectSteam", true);
     settings->SetBool("stearlight_quest", "passthrough_enabled", false);
     if (access("/run/stearlight/quest/passthrough.supported", F_OK) == 0) {
         settings->SetBool("camera", "enableCamera", true);
@@ -253,6 +269,7 @@ int main(int argc, char** argv) {
     StandableWindow standableWindow;
     bool bootstrapperShown = false;
     bool failed = false, desktopShown = false, desktopWasActive = false, remoteMode = false;
+    bool desktopSteam = false;
     std::string previousCameraStyle;
     std::chrono::steady_clock::time_point cameraPollAt{};
     QuestStandingOrigin standingOrigin;
@@ -276,6 +293,15 @@ int main(int argc, char** argv) {
             return 75;
         }
         audio.poll(!desktopKind.empty());
+        bool desktopSteamRequested = desktopKind == "desktop" &&
+            access("/run/stearlight/quest/desktop-steam.active", F_OK) == 0;
+        if (desktopSteam != desktopSteamRequested) {
+            desktopSteam = desktopSteamRequested;
+            // Frame shows its startup animation while a Gaming Mode client
+            // is expected. The windowed client has no VR dashboard texture.
+            settings->SetBool("dashboard", "expectSteam", !desktopSteam);
+            desktopShown = false;
+        }
         share.poll();
         bool desktopAudioReady=desktopKind.empty() || access("/run/stearlight/quest/local-vr-audio.paused",F_OK)==0;
         if (!session.poll(desktopAudioReady) || quest_watch_step() < 0) { failed = true; break; }
@@ -301,6 +327,16 @@ int main(int argc, char** argv) {
         auto now = std::chrono::steady_clock::now();
         if (now >= cameraPollAt) {
             cameraPollAt = now + std::chrono::seconds(1);
+            if (desktopKind.empty() && !desktopWasActive && steamRequested) {
+                constexpr auto request = "/run/stearlight/quest/desktop-game.request";
+                std::ifstream launch(request);
+                std::string id;
+                if (std::getline(launch, id)) {
+                    if (id.empty() || id.size() > 10 || id.find_first_not_of("0123456789") != std::string::npos ||
+                        sendSteamCommand("steam -applaunch " + id + "\n"))
+                        unlink(request);
+                }
+            }
             standingOrigin.update(system);
             vr::EVRSettingsError settingError;
             bool keyed = settings->GetBool("stearlight_quest", "streamed_chroma_key", &settingError);
@@ -434,18 +470,9 @@ int main(int argc, char** argv) {
             if (access("/opt/quest/standable/driver_standable.so", F_OK) == 0 && apps &&
                 apps->IsApplicationInstalled(key) && apps->GetApplicationAutoLaunch(key) &&
                 !apps->GetApplicationProcessId(key) && !apps->GetApplicationProcessId("steam.app.2370570")) {
-                // This runtime has no desktop URL opener. Use Steam's own
-                // command FIFO rather than starting another Steam updater.
-                // Holding a read endpoint also prevents a client-exit race
-                // from delivering SIGPIPE to the runtime monitor.
-                int pipe = open("/home/stearlight/.steam/steam.pipe", O_RDWR|O_NONBLOCK|O_CLOEXEC);
-                struct stat info{};
                 // Preserve Steam's overlay launch type. rungameid marks this
                 // utility as a VR game and changes Frame's dock context.
-                constexpr char request[] = "steam steam://launch/2370570/openvroverlay\n";
-                bool sent = pipe >= 0 && fstat(pipe, &info) == 0 && S_ISFIFO(info.st_mode) &&
-                    write(pipe, request, sizeof(request)-1) == sizeof(request)-1;
-                if (pipe >= 0) close(pipe);
+                bool sent = sendSteamCommand("steam steam://launch/2370570/openvroverlay\n");
                 std::printf("QUEST_STANDABLE_STARTUP_PIPE %s\n", sent ? "sent" : "unavailable");
                 std::fflush(stdout);
             }

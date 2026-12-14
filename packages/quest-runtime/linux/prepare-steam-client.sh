@@ -17,12 +17,24 @@ fi
 if grep -Fq 'export LD_LIBRARY_PATH="${STEAMROOT}/${STEAM_RT_ARM64}"' "$root/RUNSTEAM.sh";then
  sed -i 's|export LD_LIBRARY_PATH="${STEAMROOT}/${STEAM_RT_ARM64}"|export LD_LIBRARY_PATH="${STEAMROOT}/${STEAM_RT_ARM64}/libs:${STEAMROOT}/${STEAM_RT_ARM64}"|' "$root/RUNSTEAM.sh"
 fi
-if ! grep -Fq '# STEARLIGHT_STEAM_CHANNEL' "$root/RUNSTEAM.sh";then
+# The ARM64 client can update without installing the legacy x86 runtime.
+# In that case keep Valve's fallback library path and still start Steam.
+if grep -Fq 'if [ -f $STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool ]; then' "$root/RUNSTEAM.sh";then
+ sed -i 's|^if \[ -f \$STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool \]; then$|if [ -f "$STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool" ] \&\& [ -x "$STEAMROOT/ubuntu12_32/steam-runtime/run.sh" ]; then|' "$root/RUNSTEAM.sh"
+fi
+if ! grep -Fq '# STEARLIGHT_STEAM_DESKTOP' "$root/RUNSTEAM.sh";then
  temporary="$root/RUNSTEAM.sh.quest-next"
  awk 'BEGIN {done=0} /^STEAM_COMMAND=\($/ && !done {
+  print "# STEARLIGHT_STEAM_DESKTOP";
+  print "if [ \"${STEARLIGHT_STEAM_DESKTOP:-0}\" = 1 ];then";
+  print " STEAM_ARGS=(-cef-enable-debugging -cef-disable-gpu -noverifyfiles -nobigpicture \"$@\")";
+  print "fi";
   print "# STEARLIGHT_STEAM_CHANNEL";
-  print ". /opt/quest/steam-channel-args.sh"; done=1
- } {print} END {if(!done)exit 1}' "$root/RUNSTEAM.sh" >"$temporary"
+  print ". /opt/quest/steam-channel-args.sh";
+  done=1
+ }
+ /^# STEARLIGHT_STEAM_CHANNEL$/ || /^\. \/opt\/quest\/steam-channel-args\.sh$/ {next}
+ {print} END {if(!done)exit 1}' "$root/RUNSTEAM.sh" >"$temporary"
  chmod --reference="$root/RUNSTEAM.sh" "$temporary"
  mv "$temporary" "$root/RUNSTEAM.sh"
  temporary=
@@ -51,11 +63,16 @@ if ! grep -Fq '# STEARLIGHT_NATIVE_UPDATE_UI' "$root/RUNSTEAM.sh";then
  temporary="$root/RUNSTEAM.sh.quest-next"
  awk '/^exec "\$\{STEAM_COMMAND\[@\]\}"/ {
   print "# STEARLIGHT_NATIVE_UPDATE_UI";
-  print "export LD_PRELOAD=\"${LD_PRELOAD:+$LD_PRELOAD:}/opt/quest/libquest_steam_update_ui.so\""
+  print "if [ \"${STEARLIGHT_STEAM_DESKTOP:-0}\" != 1 ];then";
+  print " export LD_PRELOAD=\"${LD_PRELOAD:+$LD_PRELOAD:}/opt/quest/libquest_steam_update_ui.so\"";
+  print "fi"
  } {print}' "$root/RUNSTEAM.sh" >"$temporary"
  chmod --reference="$root/RUNSTEAM.sh" "$temporary"
  mv "$temporary" "$root/RUNSTEAM.sh"
  temporary=
+fi
+if grep -Fqx 'export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}/opt/quest/libquest_steam_update_ui.so"' "$root/RUNSTEAM.sh";then
+ sed -i '/^export LD_PRELOAD=.*\/libquest_steam_update_ui\.so"$/c\if [ "${STEARLIGHT_STEAM_DESKTOP:-0}" != 1 ];then\n export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}/opt/quest/libquest_steam_update_ui.so"\nfi' "$root/RUNSTEAM.sh"
 fi
 /bin/sh "$quest/prepare-cef.sh" || true
 /usr/bin/python3 "$quest/prepare-steam-input.py"

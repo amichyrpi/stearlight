@@ -32,6 +32,7 @@ if ! grep -Eq '^[[:space:]]*127\.0\.1\.1[[:space:]]+frame([[:space:]]|$)' /etc/h
  printf '\n127.0.1.1 frame\n' >>/etc/hosts
 fi
 rm -f /run/stearlight/quest/dashboard.ready /run/stearlight/quest/standing-origin /run/stearlight/quest/desktop-mode.active /run/stearlight/quest/desktop-mode.ready /run/stearlight/quest/desktop-focus.request /tmp/.X0-lock /tmp/.X11-unix/X0
+rm -f /run/stearlight/quest/desktop-steam.active /run/stearlight/quest/desktop-game.request
 printf '%s' 'Starting Linux GPU and IPC services' >/run/stearlight/quest/linux-status
 chmod 700 "$XDG_RUNTIME_DIR"
 # Fonts are bundled for offline use. Rebuild the ARM64 cache only when the

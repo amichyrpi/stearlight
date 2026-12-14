@@ -67,10 +67,14 @@ class DesktopAppsTests(unittest.TestCase):
             defaults.configure(home, settings)
             self.assertEqual(panel.read_text(), first)
             self.assertIn('org.kde.plasma.systemtray', first)
+            dolphin = settings / 'dolphinrc'
+            self.assertIn('MenuBar=Enabled', dolphin.read_text())
+            dolphin.write_text(dolphin.read_text().replace('MenuBar=Enabled', 'MenuBar=Disabled'))
             profile = settings / 'konsolerc'
             profile.write_text('[Desktop Entry]\nDefaultProfile=Personal.profile\n')
             defaults.configure(home, settings)
             self.assertIn('Personal.profile', profile.read_text())
+            self.assertIn('MenuBar=Disabled', dolphin.read_text())
 
     def test_valve_appearance_replaces_generic_defaults_and_keeps_custom_icons(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -102,6 +106,29 @@ class DesktopAppsTests(unittest.TestCase):
             self.assertEqual(defaults.locale(settings)['LANG'], 'fr_FR.UTF-8')
             path.write_text('[Formats]\nLANG=$(bad)\n')
             self.assertEqual(defaults.locale(settings)['LANG'], 'C.UTF-8')
+
+    def test_installed_game_shortcuts_preserve_user_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            steam = home / 'steam'
+            desktop = home / 'Desktop'
+            desktop.mkdir()
+            manifests = steam / 'steamapps'
+            manifests.mkdir(parents=True)
+            for appid, state in [('504230', 4), ('1070560', 4), ('698780', 2)]:
+                manifests.joinpath('appmanifest_' + appid + '.acf').write_text(
+                    f'"AppState"\n{{\n "name" "Game {appid}"\n "StateFlags" "{state}"\n}}\n')
+                if appid != '1070560':
+                    art = steam / 'appcache/librarycache' / appid
+                    art.mkdir(parents=True)
+                    art.joinpath('library_600x900.jpg').write_bytes(b'art')
+            defaults.install_game_shortcuts(home, steam)
+            shortcut = desktop / 'Steam-504230.desktop'
+            self.assertIn('Exec=/usr/bin/steam steam://rungameid/504230', shortcut.read_text())
+            self.assertEqual(list(desktop.iterdir()), [shortcut])
+            shortcut.write_text('custom')
+            defaults.install_game_shortcuts(home, steam)
+            self.assertEqual(shortcut.read_text(), 'custom')
 
 
 if __name__ == '__main__':
