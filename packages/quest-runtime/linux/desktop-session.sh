@@ -32,10 +32,9 @@ export KDE_SKIP_SYSTEMD_BOOT=1
 export GLIBC_TUNABLES=glibc.pthread.rseq=0
 mkdir -p "$XDG_CONFIG_HOME" "$HOME/Desktop" "$HOME/.local/share/applications"
 printf '[General]\nsystemdBoot=false\n' >"$XDG_CONFIG_HOME/startkderc"
-printf '[KSplash]\nEngine=KSplashQML\nTheme=org.kde.breeze.desktop\n' >"$XDG_CONFIG_HOME/ksplashrc"
 printf '[Basic Settings]\nIndexing-Enabled=false\n' >"$XDG_CONFIG_HOME/baloofilerc"
 if [ ! -f "$XDG_CONFIG_HOME/kdeglobals" ];then
- printf '[KDE]\nLookAndFeelPackage=com.valve.vapor.desktop\nwidgetStyle=Breeze\n[General]\nColorScheme=Vapor\n[Icons]\nTheme=breeze-dark\n' >"$XDG_CONFIG_HOME/kdeglobals"
+ printf '[KDE]\nwidgetStyle=Breeze\n[General]\nColorScheme=Vapor\n[Icons]\nTheme=breeze-dark\n' >"$XDG_CONFIG_HOME/kdeglobals"
 fi
 if ! grep -qF '[Colors:View]' "$XDG_CONFIG_HOME/kdeglobals";then
  cat "$desktop/usr/share/color-schemes/Vapor.colors" >>"$XDG_CONFIG_HOME/kdeglobals"
@@ -49,53 +48,11 @@ fi
 if [ ! -f "$XDG_CONFIG_HOME/kscreenlockerrc" ];then
  printf '[Daemon]\nAutolock=false\nLockOnResume=false\n' >"$XDG_CONFIG_HOME/kscreenlockerrc"
 fi
-cat >"$HOME/Desktop/Return to Gaming Mode.desktop" <<'ENTRY'
-[Desktop Entry]
-Name=Return to Gaming Mode
-Comment=Close the Plasma desktop and return to Steam
-Type=Application
-Icon=steam
-Exec=/usr/local/bin/stearlight-desktop stop
-Terminal=false
-ENTRY
-chmod 755 "$HOME/Desktop/Return to Gaming Mode.desktop"
-for application in org.kde.dolphin org.kde.konsole systemsettings;do
- source="$desktop/usr/share/applications/$application.desktop"
- target="$HOME/Desktop/$application.desktop"
- if [ -f "$source" ] && [ ! -f "$target" ];then
-  cp "$source" "$target"
-  chmod 755 "$target"
- fi
-done
-# The Frame folder view uses indexing-backed virtual locations. PRoot has no
-# Baloo service; keep this workspace on the user's real Desktop directory.
+# Let Plasma build its panel from the shipped look-and-feel and layout.
 configuration="$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc"
-if [ ! -f "$configuration" ];then
- cat >"$configuration" <<'LAYOUT'
-[Containments][2]
-formfactor=2
-lastScreen=0
-location=4
-plugin=org.kde.panel
-
-[Containments][2][Applets][3]
-plugin=org.kde.plasma.kickoff
-
-[Containments][2][Applets][4]
-plugin=org.kde.plasma.icontasks
-
-[Containments][2][Applets][4][Configuration][General]
-launchers=applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:systemsettings.desktop
-
-[Containments][2][Applets][5]
-plugin=org.kde.plasma.digitalclock
-
-[Containments][2][General]
-AppletOrder=3;4;5
-LAYOUT
-fi
 # Plasma assigns desktop containment IDs when it creates the first activity.
 # Apply defaults to real folder views rather than assuming containment 1.
+if [ -f "$configuration" ];then
 /usr/bin/python3 - "$configuration" <<'PY'
 import configparser, re, sys
 from pathlib import Path
@@ -119,18 +76,10 @@ for folder in folders:
             config.add_section(section)
         if not config.has_option(section, key):
             config.set(section, key, value)
-for section in list(config.sections()):
-    if config.get(section, 'plugin', fallback='') != 'org.kde.plasma.kickoff':
-        continue
-    general = section + '][Configuration][General'
-    if not config.has_section(general):
-        config.add_section(general)
-    if not config.has_option(general, 'favorites'):
-        config.set(general, 'favorites', 'org.kde.dolphin.desktop,org.kde.konsole.desktop,systemsettings.desktop')
-        config.set(general, 'favoritesPortedToKAstats', 'false')
 with path.open('w') as stream:
     config.write(stream, space_around_delimiters=False)
 PY
+fi
 /usr/bin/python3 /opt/quest/desktop-defaults.py
 # The minimal session does not run the full login autostart that normally
 # initializes KDE's application database.

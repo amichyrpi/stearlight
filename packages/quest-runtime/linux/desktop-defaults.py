@@ -8,6 +8,10 @@ import shlex
 import sys
 
 
+VALVE_THEME = 'com.valve.vapor.deck.desktop'
+VALVE_LAUNCHER_ICON = 'distributor-logo-steamdeck'
+
+
 def read(path):
     value = configparser.RawConfigParser(strict=False)
     value.optionxform = str
@@ -21,7 +25,57 @@ def write(path, value):
         value.write(stream, space_around_delimiters=False)
 
 
+def configure_appearance(settings):
+    globals_path = settings / 'kdeglobals'
+    globals_config = read(globals_path)
+    theme = globals_config.get('KDE', 'LookAndFeelPackage', fallback='')
+    if theme in ('', 'com.valve.vapor.desktop'):
+        if not globals_config.has_section('KDE'):
+            globals_config.add_section('KDE')
+        globals_config.set('KDE', 'LookAndFeelPackage', VALVE_THEME)
+        write(globals_path, globals_config)
+        theme = VALVE_THEME
+
+    splash = settings / 'ksplashrc'
+    splash_config = read(splash)
+    current = splash_config.get('KSplash', 'Theme', fallback='')
+    if not current or (current == 'org.kde.breeze.desktop' and theme == VALVE_THEME):
+        if not splash_config.has_section('KSplash'):
+            splash_config.add_section('KSplash')
+        splash_config.set('KSplash', 'Engine', 'KSplashQML')
+        splash_config.set('KSplash', 'Theme', theme)
+        write(splash, splash_config)
+
+
+def install_desktop_entries(home, desktop):
+    shortcut = home / 'Desktop/Return.desktop'
+    legacy = home / 'Desktop/Return to Gaming Mode.desktop'
+    template = desktop / 'etc/skel/Desktop/Return.desktop'
+    launcher = read(legacy)
+    old_default = (
+        launcher.get('Desktop Entry', 'Exec', fallback='') == '/usr/local/bin/stearlight-desktop stop'
+        and launcher.get('Desktop Entry', 'Icon', fallback='') == 'steam'
+        and launcher.get('Desktop Entry', 'Comment', fallback='') == 'Close the Plasma desktop and return to Steam'
+    )
+    if template.is_file() and not shortcut.exists() and (not legacy.exists() or old_default):
+        entry = read(template)
+        entry.set('Desktop Entry', 'Exec', '/usr/local/bin/stearlight-desktop stop')
+        write(shortcut, entry)
+        shortcut.chmod(0o755)
+        if old_default:
+            legacy.unlink()
+
+    for application in ('org.kde.dolphin', 'org.kde.konsole', 'systemsettings'):
+        filename = application + '.desktop'
+        target = home / 'Desktop' / filename
+        source = desktop / 'usr/share/applications' / filename
+        if not target.is_symlink() and target.is_file() and source.is_file() and target.read_bytes() == source.read_bytes():
+            target.unlink()
+
+
 def configure(home, settings, desktop=Path('/opt/stearlight-desktop')):
+    configure_appearance(settings)
+    install_desktop_entries(home, desktop)
     face = home / '.face.icon'
     source = desktop / 'usr/share/pixmaps/steamos.png'
     legacy = desktop / 'usr/share/steamos/steam_icon.png'
@@ -72,6 +126,7 @@ def configure(home, settings, desktop=Path('/opt/stearlight-desktop')):
     value = read(path)
     panel = 'Containments][2'
     general = panel + '][General'
+    changed = False
     if value.get(general, 'AppletOrder', fallback='') == '3;4;5':
         identifiers = [int(x) for section in value.sections()
                        for x in re.findall(r'\]\[(\d+)', '[' + section)]
@@ -80,6 +135,18 @@ def configure(home, settings, desktop=Path('/opt/stearlight-desktop')):
         value.add_section(section)
         value.set(section, 'plugin', 'org.kde.plasma.systemtray')
         value.set(general, 'AppletOrder', '3;4;' + tray + ';5')
+        changed = True
+    for section in value.sections():
+        if value.get(section, 'plugin', fallback='') != 'org.kde.plasma.kickoff':
+            continue
+        general = section + '][Configuration][General'
+        icon = value.get(general, 'icon', fallback='')
+        if icon in ('', 'start-here-kde', 'start-here-kde-plasma', 'start-here-symbolic'):
+            if not value.has_section(general):
+                value.add_section(general)
+            value.set(general, 'icon', VALVE_LAUNCHER_ICON)
+            changed = True
+    if changed:
         write(path, value)
 
 

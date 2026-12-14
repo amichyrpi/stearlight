@@ -72,6 +72,28 @@ class DesktopAppsTests(unittest.TestCase):
             defaults.configure(home, settings)
             self.assertIn('Personal.profile', profile.read_text())
 
+    def test_valve_appearance_replaces_generic_defaults_and_keeps_custom_icons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            settings = home / '.config'
+            settings.mkdir()
+            panel = settings / 'plasma-org.kde.plasma.desktop-appletsrc'
+            panel.write_text('[Containments][2][Applets][3]\nplugin=org.kde.plasma.kickoff\n'
+                             '[Containments][2][Applets][4]\nplugin=org.kde.plasma.kickoff\n'
+                             '[Containments][2][Applets][4][Configuration][General]\nicon=custom\n')
+            settings.joinpath('ksplashrc').write_text('[KSplash]\nTheme=org.kde.breeze.desktop\n')
+            source = home / 'frame/etc/skel/Desktop/Return.desktop'
+            source.parent.mkdir(parents=True)
+            source.write_text('[Desktop Entry]\nName=Return to Gaming Mode\nIcon=gaming-return\n'
+                              'Exec=steamosctl switch-to-game-mode\n')
+            defaults.configure(home, settings, home / 'frame')
+            self.assertIn('Theme=' + defaults.VALVE_THEME, settings.joinpath('ksplashrc').read_text())
+            self.assertIn('icon=' + defaults.VALVE_LAUNCHER_ICON, panel.read_text())
+            self.assertIn('icon=custom', panel.read_text())
+            shortcut = home.joinpath('Desktop/Return.desktop').read_text()
+            self.assertIn('Icon=gaming-return', shortcut)
+            self.assertIn('Exec=/usr/local/bin/stearlight-desktop stop', shortcut)
+
     def test_locale_uses_kde_choice_and_rejects_shell_text(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory)

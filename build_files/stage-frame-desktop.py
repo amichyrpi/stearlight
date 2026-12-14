@@ -161,12 +161,23 @@ def stage(root, destination, append=False):
             copy(binary.relative_to(root))
             copy(entry.relative_to(root))
             applications.append(entry.name)
-    for name in ['deckard-nested-desktop.desktop', 'org.chromium.Chromium.desktop', 'uxterm.desktop']:
+    # Valve's Steam and browser entries are shell launchers. The Quest
+    # session supplies the corresponding commands after relocating Plasma.
+    for name in ['deckard-nested-desktop.desktop', 'org.chromium.Chromium.desktop', 'steam.desktop', 'uxterm.desktop']:
         copy('usr/share/applications/' + name)
+    copy('etc/skel/Desktop/Return.desktop')
     copy("usr/share/wallpapers/Steam Deck Logo Default.jpg")
     copy('usr/share/pixmaps/steamos.png')
     for relative in TREES:
         copy(relative)
+    for relative in (
+        'etc/skel/Desktop/Return.desktop',
+        'usr/share/applications/steam.desktop',
+        'usr/share/icons/hicolor/scalable/places/distributor-logo-steamdeck.svg',
+        'usr/share/plasma/look-and-feel/com.valve.vapor.deck.desktop/contents/splash/Splash.qml',
+    ):
+        if not (destination / relative).is_file():
+            raise ValueError(f'Missing Valve desktop asset: {relative}')
     for name in ['org.kde.konsole.desktop', 'org.kde.dolphin.desktop',
                  'org.kde.plasmashell.desktop', 'systemsettings.desktop', 'org.kde.systemsettings.desktop']:
         copy('usr/share/applications/' + name)
