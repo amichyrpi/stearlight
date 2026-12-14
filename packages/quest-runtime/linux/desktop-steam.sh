@@ -55,5 +55,7 @@ export STEARLIGHT_STEAM_DESKTOP=1
 export LD_PRELOAD=/opt/quest/libquest_socket.so
 export VK_ICD_FILENAMES=/opt/quest/turnip_icd.json
 export LIBGL_ALWAYS_SOFTWARE=1 LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/dri
-export VR_PATHREG_OVERRIDE="$HOME/.config/openvr/openvrpaths.vrpath"
+# Steam's classic client does not own the active SteamVR connection.
+unset VR_OVERRIDE VR_CONFIG_PATH VR_LOG_PATH
+export VR_PATHREG_OVERRIDE=/dev/null
 exec /bin/bash "$root/RUNSTEAM.sh" "${args[@]}" 9>&-
