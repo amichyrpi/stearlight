@@ -41,7 +41,6 @@ class SteamGamepadLaunchTest(unittest.TestCase):
             self.assertEqual(text.count('# STEARLIGHT_ANDROID_GAMEPAD'), 1)
             self.assertEqual(text.count('. /opt/quest/steam-channel-args.sh'), 1)
             self.assertIn('[ -x "$STEAMROOT/ubuntu12_32/steam-runtime/run.sh" ]', text)
-            self.assertIn('if [ "${STEARLIGHT_STEAM_DESKTOP:-0}" = 1 ];then', text)
             self.assertIn(command, text)
             self.assertIn('${LD_PRELOAD:+$LD_PRELOAD:}/opt/quest/libquest_android_gamepad.so', text)
             subprocess.run(['bash', '-n', str(launcher)], check=True)

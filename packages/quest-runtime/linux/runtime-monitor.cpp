@@ -192,10 +192,6 @@ public:
                 if(kind=="remote")stopClient();
                 std::puts("QUEST_DESKTOP_MODE_READY");
             }
-            // The desktop launcher can switch the running client to its
-            // ordinary desktop UI. Reap the old PID so Steam can reuse it.
-            int status;
-            if(client>0 && waitpid(client,&status,WNOHANG)==client)client=-1;
             if(desktopAudioReady){FILE* ready=std::fopen("/run/stearlight/quest/desktop-mode.ready","w");if(ready)std::fclose(ready);}
             return true;
         }
@@ -269,7 +265,6 @@ int main(int argc, char** argv) {
     StandableWindow standableWindow;
     bool bootstrapperShown = false;
     bool failed = false, desktopShown = false, desktopWasActive = false, remoteMode = false;
-    bool desktopSteam = false;
     constexpr auto desktopGame = "/run/stearlight/quest/desktop-game.request";
     std::string previousCameraStyle;
     std::chrono::steady_clock::time_point cameraPollAt{};
@@ -277,7 +272,6 @@ int main(int argc, char** argv) {
     while (!stopping) {
         std::ifstream desktopRequest("/run/stearlight/quest/desktop-mode.active");
         std::string desktopKind;std::getline(desktopRequest,desktopKind);
-        if (desktopSteam && desktopKind.empty()) break;
         if(desktopKind=="remote"){
             if(!remoteMode){
                 remoteMode=true;standableWindow.close();vr::VR_Shutdown();session.stopVR();
@@ -295,14 +289,6 @@ int main(int argc, char** argv) {
             return 75;
         }
         audio.poll(!desktopKind.empty());
-        if (!desktopSteam && desktopKind == "desktop" &&
-            access("/run/stearlight/quest/desktop-steam.active", F_OK) == 0) {
-            desktopSteam = true;
-            // Frame shows its startup animation while a Gaming Mode client
-            // is expected. The windowed client has no VR dashboard texture.
-            settings->SetBool("dashboard", "expectSteam", false);
-            desktopShown = false;
-        }
         share.poll();
         bool desktopAudioReady=desktopKind.empty() || access("/run/stearlight/quest/local-vr-audio.paused",F_OK)==0;
         if (!session.poll(desktopAudioReady) || quest_watch_step() < 0) { failed = true; break; }
@@ -493,12 +479,5 @@ int main(int argc, char** argv) {
     unlink(streamRoomView);
     unlink(bootstrapperReady);
     unlink(ready);
-    if (desktopSteam) {
-        // The classic client and Gaming Mode must not reuse SteamVR IPC.
-        // Carry only a requested game across the managed session restart.
-        rename(desktopGame, "/run/stearlight/quest/desktop-game.resume");
-        session.stopVR();
-        return 75;
-    }
     return failed ? 1 : 0;
 }

@@ -22,40 +22,10 @@ send() (
  exec "$client" "$@"
 )
 
-# Steam itself dispatches URLs to the running client. Only selecting the
-# desktop launcher should replace the VR UI with the windowed UI.
+# Gaming Mode uses its existing client. The KDE launcher gets an independent
+# windowed client and cannot take over the SteamVR dashboard.
 if [ ! -f "$state/desktop-mode.active" ] || [ -z "${DISPLAY:-}" ];then
  send "${args[@]}"
  exit
 fi
-
-exec 9>"$state/desktop-steam.lock"
-flock -n 9 || exit 0
-pid=$(cat "$HOME/.steam/steam.pid" 2>/dev/null || true)
-if [[ "$pid" =~ ^[0-9]+$ ]] && mapfile -d '' -t command <"/proc/$pid/cmdline" 2>/dev/null &&
-   [ "${command[0]:-}" = "$client" ];then
- if [[ " ${command[*]} " != *' -vrgamepadui '* ]];then
-  send "${args[@]}"
-  exit
- fi
- : >"$state/desktop-steam.active"
- send -shutdown
- for attempt in {1..100};do
-  [ -d "/proc/$pid" ] || break
-  sleep .1
- done
- if [ -d "/proc/$pid" ];then
-  rm -f "$state/desktop-steam.active"
-  exit 1
- fi
-fi
-
-: >"$state/desktop-steam.active"
-export STEARLIGHT_STEAM_DESKTOP=1
-export LD_PRELOAD=/opt/quest/libquest_socket.so
-export VK_ICD_FILENAMES=/opt/quest/turnip_icd.json
-export LIBGL_ALWAYS_SOFTWARE=1 LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/dri
-# Steam's classic client does not own the active SteamVR connection.
-unset VR_OVERRIDE VR_CONFIG_PATH VR_LOG_PATH
-export VR_PATHREG_OVERRIDE=/dev/null
-exec /bin/bash "$root/RUNSTEAM.sh" "${args[@]}" 9>&-
+exec /usr/bin/python3 /opt/quest/desktop-steam-client.py "${args[@]}"

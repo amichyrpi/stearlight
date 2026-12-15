@@ -15,6 +15,7 @@ def load(name):
 
 launcher = load('flatpak-launcher')
 defaults = load('desktop-defaults')
+desktop_steam = load('desktop-steam-client')
 
 
 class DesktopAppsTests(unittest.TestCase):
@@ -129,6 +130,47 @@ class DesktopAppsTests(unittest.TestCase):
             shortcut.write_text('custom')
             defaults.install_game_shortcuts(home, steam)
             self.assertEqual(shortcut.read_text(), 'custom')
+
+    def test_file_places_keep_custom_bookmarks_and_add_system_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            settings = home / '.config'
+            settings.mkdir()
+            library = home / 'steam/steamapps/common'
+            library.mkdir(parents=True)
+            bookmarks = home / '.local/share/user-places.xbel'
+            bookmarks.parent.mkdir(parents=True)
+            bookmarks.write_text('<xbel><bookmark href="sftp://host"><title>Custom</title></bookmark></xbel>')
+            defaults.configure_file_places(home, settings, home / 'steam')
+            first = bookmarks.read_bytes()
+            self.assertIn(b'<title>Custom</title>', first)
+            self.assertIn(b'href="file:///"', first)
+            self.assertIn(b'<title>Steam Library</title>', first)
+            self.assertIn(b'<title>Downloads</title>', first)
+            defaults.configure_file_places(home, settings, home / 'steam')
+            self.assertEqual(first, bookmarks.read_bytes())
+
+    def test_windowed_steam_refresh_keeps_its_own_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            primary = parent / 'primary'
+            binary = primary / 'steamrtarm64/steam'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b'First build')
+            (primary / 'config').mkdir()
+            (primary / 'config/private.vdf').write_text('Gaming Mode')
+            root = parent / 'desktop'
+            root.mkdir()
+            client = root / 'client'
+            with mock.patch.object(desktop_steam, 'SOURCE', primary):
+                desktop_steam.refresh_client(root, client)
+                self.assertFalse((client / 'config/private.vdf').exists())
+                (client / 'config/private.vdf').write_text('Desktop Mode')
+                binary.write_bytes(b'Second build')
+                desktop_steam.refresh_client(root, client)
+            self.assertEqual((client / 'steamrtarm64/steam').read_bytes(), b'Second build')
+            self.assertEqual((client / 'config/private.vdf').read_text(), 'Desktop Mode')
+            self.assertEqual((primary / 'config/private.vdf').read_text(), 'Gaming Mode')
 
 
 if __name__ == '__main__':

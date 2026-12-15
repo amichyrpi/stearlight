@@ -6,10 +6,13 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import time
+import xml.etree.ElementTree as ET
 
 
 VALVE_THEME = 'com.valve.vapor.deck.desktop'
 VALVE_LAUNCHER_ICON = 'distributor-logo-steamdeck'
+BOOKMARK_NAMESPACE = 'http://www.freedesktop.org/standards/desktop-bookmarks'
 
 
 def read(path):
@@ -114,10 +117,67 @@ def install_game_shortcuts(home, steam=Path('/opt/steam')):
         shortcut.chmod(0o755)
 
 
+def configure_file_places(home, settings, steam=Path('/opt/steam')):
+    user_dirs = settings / 'user-dirs.dirs'
+    current = user_dirs.read_text() if user_dirs.is_file() else ''
+    defaults = (
+        ('DOCUMENTS', 'Documents', 'folder-documents'),
+        ('DOWNLOAD', 'Downloads', 'folder-download'),
+        ('MUSIC', 'Music', 'folder-music'),
+        ('PICTURES', 'Pictures', 'folder-pictures'),
+        ('VIDEOS', 'Videos', 'folder-videos'),
+    )
+    additions = []
+    places = []
+    for key, title, icon in defaults:
+        key = 'XDG_' + key + '_DIR'
+        if not re.search(r'^\s*' + key + '=', current, re.MULTILINE):
+            folder = home / title
+            folder.mkdir(exist_ok=True)
+            additions.append(f'{key}="$HOME/{title}"')
+            places.append((folder.as_uri(), title, icon))
+    if additions:
+        user_dirs.write_text(current.rstrip('\n') + '\n' + '\n'.join(additions) + '\n')
+    places.append(('file:///', 'System Files', 'drive-harddisk'))
+    library = steam / 'steamapps/common'
+    if library.is_dir():
+        places.append((library.as_uri(), 'Steam Library', 'steam'))
+
+    path = home / '.local/share/user-places.xbel'
+    try:
+        root = ET.parse(path).getroot()
+    except FileNotFoundError:
+        # KDE seeds the standard navigation items when it opens this file.
+        root = ET.Element('xbel')
+    except ET.ParseError:
+        return
+    existing = {item.get('href') for item in root.findall('bookmark')}
+    for index, (url, title, icon) in enumerate(places):
+        if url in existing:
+            continue
+        item = ET.SubElement(root, 'bookmark', href=url)
+        ET.SubElement(item, 'title').text = title
+        info = ET.SubElement(item, 'info')
+        metadata = ET.SubElement(info, 'metadata', owner='http://freedesktop.org')
+        ET.SubElement(metadata, f'{{{BOOKMARK_NAMESPACE}}}icon', name=icon)
+        metadata = ET.SubElement(info, 'metadata', owner='http://www.kde.org')
+        ET.SubElement(metadata, 'ID').text = f'{time.time_ns()}/{index}'
+    if any(url not in existing for url, _, _ in places):
+        ET.register_namespace('bookmark', BOOKMARK_NAMESPACE)
+        ET.indent(root, space=' ')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix('.next')
+        temporary.write_bytes(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xbel>\n' +
+                              ET.tostring(root, encoding='utf-8') + b'\n')
+        temporary.chmod(0o600)
+        temporary.replace(path)
+
+
 def configure(home, settings, desktop=Path('/opt/stearlight-desktop')):
     configure_appearance(settings)
     install_desktop_entries(home, desktop)
     install_game_shortcuts(home)
+    configure_file_places(home, settings)
     face = home / '.face.icon'
     source = desktop / 'usr/share/pixmaps/steamos.png'
     legacy = desktop / 'usr/share/steamos/steam_icon.png'
