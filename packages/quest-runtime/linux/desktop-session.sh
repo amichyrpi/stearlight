@@ -108,7 +108,8 @@ if [ "${1:-remote}" = headset ];then
   FONTCONFIG_PATH FONTCONFIG_FILE LANG LC_ALL LANGUAGE VLC_PLUGIN_PATH SPA_PLUGIN_DIR STEARLIGHT_DESKTOP_INSTANCE
  # KDE's Xwayland gives Steam a GLX-capable X11 window inside the workspace.
  # The outer Gamescope display stays on its existing software path.
- XWAYLAND_NO_GLAMOR=1 LIBGL_ALWAYS_SOFTWARE=1 "$desktop/usr/bin/kwin_wayland" --xwayland --socket wayland-0 \
+ XWAYLAND_NO_GLAMOR=1 LIBGL_ALWAYS_SOFTWARE=1 env -u GALLIUM_DRIVER -u MESA_LOADER_DRIVER_OVERRIDE \
+  -u LIBGL_KOPPER_DISABLE -u LIBGL_KOPPER_DRI2 "$desktop/usr/bin/kwin_wayland" --xwayland --socket wayland-0 \
   --x11-display "$DISPLAY" --width 1280 --height 800 --no-lockscreen \
   -qwindowicon /opt/quest/desktop-icons/desktop.png --exit-with-session /opt/quest/plasma-core-session.sh &
  kwin=$!

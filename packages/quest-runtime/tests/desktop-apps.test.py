@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -171,6 +172,23 @@ class DesktopAppsTests(unittest.TestCase):
             self.assertEqual((client / 'steamrtarm64/steam').read_bytes(), b'Second build')
             self.assertEqual((client / 'config/private.vdf').read_text(), 'Desktop Mode')
             self.assertEqual((primary / 'config/private.vdf').read_text(), 'Gaming Mode')
+
+    def test_windowed_steam_retains_chroot_semaphore_support(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for native, libraries in (
+                ('0', ['/opt/quest/libquest_socket.so']),
+                ('1', ['/opt/quest/libquest_socket.so', '/opt/quest/libquest_native_semaphore.so']),
+            ):
+                with self.subTest(native=native), mock.patch.object(desktop_steam, 'PROFILE', Path(directory)), \
+                        mock.patch.dict(os.environ, {'STEARLIGHT_CHROOT_NO_SYSV_SHM': native,
+                                                     'GALLIUM_DRIVER': 'zink', 'MESA_LOADER_DRIVER_OVERRIDE': 'zink'}), \
+                        mock.patch.object(desktop_steam, 'active_client', return_value=True), \
+                        mock.patch.object(desktop_steam.os, 'chdir'), mock.patch.object(desktop_steam.os, 'execve') as execute:
+                    desktop_steam.launch(['steam://open/games'])
+                environment = execute.call_args.args[2]
+                self.assertEqual(environment['LD_PRELOAD'].split(':'), libraries)
+                self.assertNotIn('GALLIUM_DRIVER', environment)
+                self.assertNotIn('MESA_LOADER_DRIVER_OVERRIDE', environment)
 
 
 if __name__ == '__main__':

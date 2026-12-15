@@ -87,14 +87,20 @@ def launch(args):
                 path.symlink_to(client, target_is_directory=True)
 
         env = os.environ.copy()
-        for key in ('VR_OVERRIDE', 'VR_CONFIG_PATH', 'VR_LOG_PATH'):
+        # KDE's nested X11 display uses software GLX. Gaming Mode's Zink
+        # override tries to find a CPU Vulkan device and leaves it without visuals.
+        for key in ('VR_OVERRIDE', 'VR_CONFIG_PATH', 'VR_LOG_PATH', 'GALLIUM_DRIVER', 'MESA_LOADER_DRIVER_OVERRIDE',
+                    'LIBGL_KOPPER_DISABLE', 'LIBGL_KOPPER_DRI2', 'EGL_PLATFORM'):
             env.pop(key, None)
+        preload = '/opt/quest/libquest_socket.so'
+        if env.get('STEARLIGHT_CHROOT_NO_SYSV_SHM') == '1':
+            preload += ':/opt/quest/libquest_native_semaphore.so'
         env.update(HOME=str(home), XDG_DATA_HOME=str(home / '.local/share'),
                    XDG_CONFIG_HOME=str(home / '.config'), XDG_CACHE_HOME=str(home / '.cache'),
                    TMPDIR=str(root / 'tmp'), STEARLIGHT_STEAM_ROOT=str(client), VR_PATHREG_OVERRIDE='/dev/null',
                    steam_master_ipc_name_override='127.0.0.1:27772',
                    LD_LIBRARY_PATH=f'{client / RUNTIME / "libs"}:{client / RUNTIME}',
-                   LD_PRELOAD='/opt/quest/libquest_socket.so', VK_ICD_FILENAMES='/opt/quest/turnip_icd.json',
+                   LD_PRELOAD=preload, VK_ICD_FILENAMES='/opt/quest/turnip_icd.json',
                    LIBGL_ALWAYS_SOFTWARE='1', LIBGL_DRIVERS_PATH='/usr/lib/aarch64-linux-gnu/dri')
         command = [str(binary)]
         if not running:

@@ -21,6 +21,9 @@ send() (
  unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME steam_master_ipc_name_override
  export LD_LIBRARY_PATH="$root/steamrtarm64/libs:$root/steamrtarm64"
  export LD_PRELOAD=/opt/quest/libquest_socket.so
+ if [ "${STEARLIGHT_CHROOT_NO_SYSV_SHM:-0}" = 1 ];then
+  export LD_PRELOAD="$LD_PRELOAD:/opt/quest/libquest_native_semaphore.so"
+ fi
  exec "$client" "$@"
 )
 
