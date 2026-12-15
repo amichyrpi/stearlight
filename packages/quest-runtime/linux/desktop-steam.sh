@@ -17,6 +17,8 @@ fi
 
 send() (
  cd "$root"
+ export HOME=/home/stearlight
+ unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME steam_master_ipc_name_override
  export LD_LIBRARY_PATH="$root/steamrtarm64/libs:$root/steamrtarm64"
  export LD_PRELOAD=/opt/quest/libquest_socket.so
  exec "$client" "$@"
@@ -24,7 +26,8 @@ send() (
 
 # Gaming Mode uses its existing client. The KDE launcher gets an independent
 # windowed client and cannot take over the SteamVR dashboard.
-if [ ! -f "$state/desktop-mode.active" ] || [ -z "${DISPLAY:-}" ];then
+if [[ "${args[0]}" == steam://addnonsteamgame/* ]] ||
+   [ ! -f "$state/desktop-mode.active" ] || [ -z "${DISPLAY:-}" ];then
  send "${args[@]}"
  exit
 fi
