@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -138,6 +139,32 @@ static void report(int fd) {
  typedef int (*function) arguments; static _Atomic(function) cached; \
  function real=atomic_load(&cached); \
  if(!real){real=(function)dlsym(RTLD_NEXT,name);if(!real){errno=ENOSYS;return -1;}atomic_store(&cached,real);}
+
+/* Valve names the client IPC object by UID, even with separate Steam
+ * homes and socket addresses. Each Desktop Steam process must use its own
+ * object so it cannot open or unlink Gaming Mode's object. */
+static const char* steam_shm_name(const char* name,char* desktop,size_t size){
+ const char* enabled=getenv("QUEST_DESKTOP_STEAM");
+ if(!enabled||strcmp(enabled,"1")||strncmp(name,"/u",2))return name;
+ size_t digits=strspn(name+2,"0123456789");
+ if(!digits||strcmp(name+2+digits,"-ValveIPCSharedObj-Steam"))return name;
+ size_t length=strlen(name);
+ if(length+sizeof("-Desktop")>size)return name;
+ memcpy(desktop,name,length);
+ memcpy(desktop+length,"-Desktop",sizeof("-Desktop"));
+ return desktop;
+}
+int shm_open(const char* name,int flags,mode_t mode){
+ RESOLVE("shm_open",(const char*,int,mode_t));
+ char desktop[64];
+ return real(steam_shm_name(name,desktop,sizeof(desktop)),flags,mode);
+}
+int shm_unlink(const char* name){
+ RESOLVE("shm_unlink",(const char*));
+ char desktop[64];
+ return real(steam_shm_name(name,desktop,sizeof(desktop)));
+}
+
 /* recvmmsg is not path-translated by PRoot. Use its one-message, cancellable
  * libc entry point for Internet datagrams: their peer addresses contain no
  * guest filesystem paths. Unix sockets, synthetic netlink devices and streams

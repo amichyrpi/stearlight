@@ -163,7 +163,7 @@ def launch(args):
                    XDG_CONFIG_HOME=str(home / '.config'), XDG_CACHE_HOME=str(home / '.cache'),
                    TMPDIR=str(root / 'tmp'), STEARLIGHT_STEAM_ROOT=str(client), VR_PATHREG_OVERRIDE='/dev/null',
                    STEAM_ZENITY=DIALOG, SYSTEM_ZENITY='',
-                   steam_master_ipc_name_override='127.0.0.1:27772',
+                   steam_master_ipc_name_override='127.0.0.1:27772', QUEST_DESKTOP_STEAM='1',
                    LD_LIBRARY_PATH=f'{client / RUNTIME / "libs"}:{client / RUNTIME}',
                    LD_PRELOAD=preload, VK_ICD_FILENAMES='/opt/quest/turnip_icd.json',
                    LIBGL_ALWAYS_SOFTWARE='1', LIBGL_DRIVERS_PATH='/usr/lib/aarch64-linux-gnu/dri')

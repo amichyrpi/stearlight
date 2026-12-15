@@ -24,7 +24,7 @@ fi
 send() (
  cd "$root"
  export HOME=/home/stearlight
- unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME steam_master_ipc_name_override
+ unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME steam_master_ipc_name_override QUEST_DESKTOP_STEAM
  export LD_LIBRARY_PATH="$root/steamrtarm64/libs:$root/steamrtarm64"
  export LD_PRELOAD=/opt/quest/libquest_socket.so
  if [ "${STEARLIGHT_CHROOT_NO_SYSV_SHM:-0}" = 1 ];then

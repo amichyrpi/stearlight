@@ -1,6 +1,8 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -215,8 +217,49 @@ class DesktopAppsTests(unittest.TestCase):
                     desktop_steam.launch(['steam://open/games'])
                 environment = execute.call_args.args[2]
                 self.assertEqual(environment['LD_PRELOAD'].split(':'), libraries)
+                self.assertEqual(environment['QUEST_DESKTOP_STEAM'], '1')
                 self.assertNotIn('GALLIUM_DRIVER', environment)
                 self.assertNotIn('MESA_LOADER_DRIVER_OVERRIDE', environment)
+
+    def test_windowed_steam_uses_separate_ipc_shared_memory(self):
+        source = Path(__file__).resolve().parents[1] / 'linux/socket-report.c'
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / 'socket.so'
+            subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror',
+                            str(source), '-ldl', '-o', str(library)], check=True)
+            subprocess.run([sys.executable, '-c', '''
+import ctypes
+import os
+
+libc = ctypes.CDLL(None)
+steam = f'/u{os.getpid()}-ValveIPCSharedObj-Steam'.encode()
+steamvr = steam + b'VR'
+descriptors = []
+
+def create(name):
+    fd = libc.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    assert fd >= 0
+    descriptors.append(fd)
+    return os.fstat(fd).st_ino
+
+try:
+    gaming = create(steam)
+    vr = create(steamvr)
+    os.environ['QUEST_DESKTOP_STEAM'] = '1'
+    assert create(steam) != gaming
+    vr_fd = libc.shm_open(steamvr, os.O_RDONLY, 0)
+    assert vr_fd >= 0
+    descriptors.append(vr_fd)
+    assert os.fstat(vr_fd).st_ino == vr
+    assert libc.shm_unlink(steam) == 0
+    assert os.stat(b'/dev/shm' + steam).st_ino == gaming
+finally:
+    for fd in descriptors:
+        os.close(fd)
+    os.environ.pop('QUEST_DESKTOP_STEAM', None)
+    for name in (steam, steam + b'-Desktop', steamvr):
+        libc.shm_unlink(name)
+'''], env={**os.environ, 'LD_PRELOAD': str(library), 'QUEST_DESKTOP_STEAM': '0'}, check=True)
 
     def test_windowed_steam_registers_shared_library_without_replacing_private_folders(self):
         with tempfile.TemporaryDirectory() as directory:
