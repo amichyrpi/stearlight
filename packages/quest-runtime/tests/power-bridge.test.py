@@ -1,4 +1,4 @@
-"""Exercise Steam's UPower contract against changing Android battery readings."""
+"""Exercise Steam's UPower and rooted headset power contracts."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -39,6 +39,22 @@ int main(int argc,char** argv){
  snapshot(R"({"battery_percent":-1})");assert(!std::get<bool>(questPower::objects.at(questPower::display).at("IsPresent")));assert(state()==0);
  snapshot(R"({"battery_percent":82,"charging":true})");assert(percentage()==82&&state()==1&&!onBattery());
  request=call(questPower::display,DBUS_INTERFACE_PROPERTIES,"Get");iface=questPower::deviceInterface;const char* key="Nonexistent";dbus_message_append_args(request,DBUS_TYPE_STRING,&iface,DBUS_TYPE_STRING,&key,DBUS_TYPE_INVALID);reply=questPower::handle(bus,request);assert(dbus_message_is_error(reply,DBUS_ERROR_UNKNOWN_PROPERTY));dbus_message_unref(request);dbus_message_unref(reply);
+ setenv("STEARLIGHT_LINUX_BACKEND","proot",1);
+ for (auto method : {"Suspend", "PowerOff", "Reboot"}) {
+  request=dbus_message_new_method_call(questLoginPower::service,questLoginPower::path,
+                                      questLoginPower::manager,method);
+  dbus_message_set_serial(request,42);
+  assert(questLoginPower::owns(request));
+  reply=questLoginPower::handle(request);
+  assert(dbus_message_is_error(reply,DBUS_ERROR_INVALID_ARGS));
+  dbus_message_unref(reply);
+  dbus_bool_t interactive=true;
+  assert(dbus_message_append_args(request,DBUS_TYPE_BOOLEAN,&interactive,DBUS_TYPE_INVALID));
+  reply=questLoginPower::handle(request);
+  assert(dbus_message_is_error(reply,DBUS_ERROR_NOT_SUPPORTED));
+  dbus_message_unref(reply);
+  dbus_message_unref(request);
+ }
  dbus_connection_close(bus);dbus_connection_unref(bus);
 }
 '''
@@ -53,6 +69,44 @@ class PowerBridgeTest(unittest.TestCase):
             flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'dbus-1'], text=True).split()
             subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', str(code), *flags, '-o', str(binary)], check=True)
             subprocess.run(['dbus-run-session', '--', str(binary), folder], check=True)
+
+    def test_root_supervisor_dispatches_only_headset_power_actions(self):
+        source = Path(__file__).resolve().parents[1] / 'app/src/main/cpp/chroot_session.c'
+        with tempfile.TemporaryDirectory() as folder:
+            code, binary = Path(folder) / 'dispatch.c', Path(folder) / 'dispatch-test'
+            code.write_text(r'''
+#define main session_main
+#define system record_system
+#include "SOURCE"
+#undef system
+#undef main
+#include <assert.h>
+
+static const char *command;
+int record_system(const char *text) {
+    command = text;
+    return 0;
+}
+
+int main(void) {
+    int channel[2];
+    assert(!pipe2(channel, O_NONBLOCK));
+    const char requests[] = {'?', QUEST_POWER_SLEEP, QUEST_POWER_OFF, QUEST_POWER_REBOOT};
+    const char *expected[] = {NULL, "input keyevent KEYCODE_SLEEP",
+        "com.android.internal.intent.action.REQUEST_SHUTDOWN",
+        "android.intent.action.REBOOT"};
+    for (size_t i = 0; i < sizeof(requests); ++i) {
+        command = NULL;
+        assert(write(channel[1], &requests[i], 1) == 1);
+        handle_power_request(channel[0]);
+        assert(expected[i] ? command && strstr(command, expected[i]) : !command);
+    }
+    return 0;
+}
+'''.replace('SOURCE', str(source)))
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(code),
+                            '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
 
 
 if __name__ == '__main__':

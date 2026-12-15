@@ -517,6 +517,7 @@ static DBusMessage *handle(DBusConnection *bus, DBusMessage *request) {
 }
 #include "network-bridge.h"
 #include "power-bridge.h"
+#include "login-power.h"
 extern "C" void quest_services_stop() { stopping = true; }
 extern "C" int quest_services_run() {
 #ifndef QUEST_SERVICES_EMBEDDED
@@ -546,6 +547,13 @@ extern "C" int quest_services_run() {
       return 1;
     }
   }
+  if (questLoginPower::rooted() &&
+      dbus_bus_request_name(bus, questLoginPower::service, DBUS_NAME_FLAG_DO_NOT_QUEUE, &error) !=
+          DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER) {
+    std::fprintf(stderr, "Quest services cannot own %s: %s\n", questLoginPower::service,
+                 error.message ? error.message : "name already owned");
+    dbus_error_free(&error);
+  }
   dbus_bus_add_match(bus,
                      "type='signal',interface='org.freedesktop.DBus',member='"
                      "NameOwnerChanged'",
@@ -573,7 +581,9 @@ extern "C" int quest_services_run() {
       }
     } else if (dbus_message_get_type(request) ==
                DBUS_MESSAGE_TYPE_METHOD_CALL) {
-      auto reply = questPower::owns(request) ? questPower::handle(bus, request) : questNetwork::owns(request) ? questNetwork::handle(request) : handle(bus, request);
+      auto reply = questLoginPower::owns(request) ? questLoginPower::handle(request) :
+                   questPower::owns(request) ? questPower::handle(bus, request) :
+                   questNetwork::owns(request) ? questNetwork::handle(request) : handle(bus, request);
       if (reply) { dbus_connection_send(bus, reply, nullptr); dbus_message_unref(reply); }
     }
     dbus_message_unref(request);

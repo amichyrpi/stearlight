@@ -22,6 +22,21 @@ desktop_steam = load('desktop-steam-client')
 
 
 class DesktopAppsTests(unittest.TestCase):
+    def test_device_power_actions_use_login1_only_in_chroot(self):
+        manager_type = load('desktop-manager').Manager
+        manager = manager_type.__new__(manager_type)
+        for operation, method in (('restart-device', 'Reboot'), ('power-off', 'PowerOff')):
+            with self.subTest(operation=operation), mock.patch('subprocess.run') as run:
+                with mock.patch.dict(os.environ, {'STEARLIGHT_LINUX_BACKEND': 'proot'}):
+                    with self.assertRaises(ValueError):
+                        manager.call(operation, {})
+                run.assert_not_called()
+                with mock.patch.dict(os.environ, {'STEARLIGHT_LINUX_BACKEND': 'chroot'}):
+                    manager.call(operation, {})
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][-2:],
+                                 ['org.freedesktop.login1.Manager.' + method, 'boolean:true'])
+
     def test_file_forwarding_and_runtime_selection(self):
         app, command, args = launcher.run_arguments([
             '--branch=stable', '--command=calculator', '--file-forwarding',

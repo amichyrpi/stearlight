@@ -66,6 +66,7 @@ public:
 #define QUEST_WATCH_EMBEDDED
 #include "store-browser-watch.c"
 #include "local-vr-audio.h"
+#include "login-power.h"
 
 static volatile sig_atomic_t stopping = 0;
 static void stop(int) { stopping = 1; }
@@ -181,6 +182,17 @@ public:
         }
         return true;
     }
+    void finishClientForRestart() {
+        if (client <= 0 || !sendSteamCommand("steam -shutdown\n")) return;
+        // Give Steam a chance to save its state before Android replaces the Linux session.
+        for (unsigned attempt = 0; attempt < 30 && !stopping; ++attempt) {
+            if (waitpid(client, nullptr, WNOHANG) == client) {
+                client = -1;
+                return;
+            }
+            usleep(100000);
+        }
+    }
     bool poll(bool desktopAudioReady = true) {
         if (!enabled) return true;
         bool requested=access("/run/stearlight/quest/desktop-mode.active",F_OK)==0;
@@ -250,7 +262,14 @@ int main(int argc, char** argv) {
     unlink(passthrough);
     unlink(streamRoomView);
     auto* settings = vr::VRSettings();
+    const bool rooted = session.enabled && questLoginPower::rooted();
+    const bool headsetPower = session.enabled && questLoginPower::available();
     settings->SetBool("dashboard", "expectSteam", true);
+    if (session.enabled) {
+        settings->SetBool("dashboard", "allowSystemSleep", headsetPower);
+        settings->SetBool("dashboard", "allowSystemShutdown", headsetPower);
+        settings->SetBool("dashboard", "allowSystemRestart", headsetPower);
+    }
     settings->SetBool("stearlight_quest", "passthrough_enabled", false);
     if (access("/run/stearlight/quest/passthrough.supported", F_OK) == 0) {
         settings->SetBool("camera", "enableCamera", true);
@@ -265,6 +284,7 @@ int main(int argc, char** argv) {
     StandableWindow standableWindow;
     bool bootstrapperShown = false;
     bool failed = false, desktopShown = false, desktopWasActive = false, remoteMode = false;
+    bool restartRuntime = false;
     constexpr auto desktopGame = "/run/stearlight/quest/desktop-game.request";
     std::string previousCameraStyle;
     std::chrono::steady_clock::time_point cameraPollAt{};
@@ -291,7 +311,15 @@ int main(int argc, char** argv) {
         audio.poll(!desktopKind.empty());
         share.poll();
         bool desktopAudioReady=desktopKind.empty() || access("/run/stearlight/quest/local-vr-audio.paused",F_OK)==0;
+        pid_t previousClient = session.client;
         if (!session.poll(desktopAudioReady) || quest_watch_step() < 0) { failed = true; break; }
+        if (rooted && dashboardReady && desktopKind.empty() &&
+            previousClient > 0 && session.client != previousClient) {
+            // Steam's native StartRestart creates a new main overlay. Wait
+            // for that texture and bring the new dashboard back into view.
+            steamRequested = false;
+            dashboardRequested = true;
+        }
         vr::VREvent_t event;
         vr::VROverlayHandle_t eventOverlay=vr::k_ulOverlayHandleInvalid;
         while (system->PollNextEventWithPoseAndOverlays(vr::TrackingUniverseStanding,
@@ -306,9 +334,14 @@ int main(int argc, char** argv) {
                 standingOrigin.update(system);
             if (event.eventType == vr::VREvent_Quit) {
                 system->AcknowledgeQuit_Exiting();
-                stopping = 1;
+                // Frame's Restart SteamVR button calls QuitAllVR and expects
+                // the OS supervisor to bring the VR stack back.
+                restartRuntime = rooted && dashboardReady && desktopKind.empty();
+                if (!restartRuntime) stopping = 1;
+                break;
             }
         }
+        if (stopping || restartRuntime) break;
         // Settings events retain the existing 200 ms response to camera/UI
         // changes. A one-second fallback also covers clients without events.
         auto now = std::chrono::steady_clock::now();
@@ -479,5 +512,9 @@ int main(int argc, char** argv) {
     unlink(streamRoomView);
     unlink(bootstrapperReady);
     unlink(ready);
+    if (restartRuntime) {
+        session.finishClientForRestart();
+        return 75;
+    }
     return failed ? 1 : 0;
 }

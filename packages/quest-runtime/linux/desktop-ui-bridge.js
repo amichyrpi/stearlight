@@ -13,6 +13,21 @@
     if (!response.ok) throw new Error("Desktop service unavailable");
     return response.json();
   }
+  const system = globalThis.SteamClient?.System;
+  if (__STEARLIGHT_ROOTED__ && system) {
+    // Keep Valve's confirmation dialogs and dispatch the confirmed actions through login1.
+    for (const [method, operation] of [['RestartPC', 'restart-device'], ['ShutdownPC', 'power-off']]) {
+      if (typeof system[method] !== 'function') continue;
+      system[method] = async () => {
+        try {
+          const result = await call(operation);
+          if (!result.ok) throw new Error(result.error);
+        } catch (error) {
+          console.error(`Stearlight could not complete ${operation}`, error);
+        }
+      };
+    }
+  }
   // Notify the existing owner before expensive UI work. The native owner
   // shares a bounded boost budget with game and Plasma startup.
   if (!globalThis.__stearlightInteractionBoost) {

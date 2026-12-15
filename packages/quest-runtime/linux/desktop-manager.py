@@ -35,6 +35,7 @@ BOOST = Path('/run/stearlight/quest/performance-boost.request')
 INTERACTION_BOOST = Path('/run/stearlight/quest/interaction-boost.request')
 GAME_REQUEST = MODE.with_name('desktop-game.request')
 PORT = 27771
+HEADSET_POWER_METHODS = {'restart-device': 'Reboot', 'power-off': 'PowerOff'}
 
 
 def atomic(path, value, mode=0o600):
@@ -458,6 +459,14 @@ param={STATE}/xorg.%s.log
     def call(self, operation, args):
         if operation == 'status':
             return self.status()
+        if operation in HEADSET_POWER_METHODS:
+            if os.environ.get('STEARLIGHT_LINUX_BACKEND') != 'chroot':
+                raise ValueError('Headset power controls require a rooted session')
+            subprocess.run(['/usr/bin/dbus-send', '--system', '--print-reply', '--reply-timeout=2000',
+                            '--dest=org.freedesktop.login1', '/org/freedesktop/login1',
+                            'org.freedesktop.login1.Manager.' + HEADSET_POWER_METHODS[operation], 'boolean:true'],
+                           stdout=subprocess.DEVNULL, check=True, timeout=3)
+            return {}
         if operation == 'launch-game':
             appid = str(args['appid'])
             if not re.fullmatch(r'[1-9][0-9]{0,9}', appid):
