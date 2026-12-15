@@ -1,9 +1,12 @@
 #!/usr/bin/python3
 """Launch windowed Steam with a profile separate from the VR session."""
 import fcntl
+import json
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -13,20 +16,46 @@ PROFILE = Path('/home/stearlight/.local/share/stearlight-desktop/steam')
 RUNTIME = 'steamrtarm64'
 RESOURCES = (RUNTIME, 'steamui', 'clientui', 'public', 'resource', 'graphics', 'friends',
              'tenfoot', 'core', 'bin', 'legacycompat', 'controller_base', 'linux32', 'linux64',
-             'linuxarm64', 'steam.sh', 'steam_msg.sh', 'update_hosts_cached.vdf')
-DATA = ('appcache', 'config', 'depotcache', 'logs', 'package', 'steamapps', 'userdata')
+             'linuxarm64', 'steam/games', 'steam.sh', 'steam_msg.sh', 'update_hosts_cached.vdf')
+DATA = ('appcache', 'config', 'depotcache', 'logs', 'steamapps', 'userdata')
+DIALOG = '/opt/quest/desktop-steam-dialog.sh'
+PLAY_BRIDGE = Path('/opt/quest/desktop-steam-game.js')
+DESKTOP_TOKEN = Path('/home/stearlight/.local/state/stearlight-desktop/api-token')
 
 
-def version():
+def installed_build():
+    package = SOURCE / 'package'
+    selector = package / 'stearlight-channel'
+    choice = selector.read_text().strip() if selector.is_file() else ''
+    feed = {'rel': 'steamdeck_stable', 'beta': 'publicbeta'}.get(choice, '')
+    stem = f'steam_client_{feed}_linuxarm64' if feed else 'steam_client_linuxarm64'
+    records = tuple(package / (stem + suffix) for suffix in ('.manifest', '.installed'))
+    if not all(record.is_file() and record.stat().st_size for record in records):
+        raise RuntimeError('Steam is preparing its client update. Open Steam from Desktop once Gaming Mode is ready.')
     binary = (SOURCE / RUNTIME / 'steam').stat()
-    return f'{binary.st_size}:{binary.st_mtime_ns}:{binary.st_ino}'
+    build = re.search(r'"version"\s+"(\d+)"', records[0].read_text())
+    if not build:
+        raise RuntimeError('Steam has no valid installed client version.')
+    return feed, records, f'4:{feed}:{build[1]}:{binary.st_size}:{binary.st_mtime_ns}:{binary.st_ino}'
+
+
+def prepare_game_buttons(client, token):
+    native = b'SteamClient.Apps.RunGame('
+    bridge = PLAY_BRIDGE.read_text().replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token)).encode()
+    for path in (client / 'steamui').glob('*.js'):
+        data = path.read_bytes()
+        if native in data:
+            updated = bridge + b'\n' + data.replace(native, b'globalThis.__stearlightDesktopPlay(')
+            temporary = path.with_suffix('.next')
+            temporary.write_bytes(updated)
+            temporary.replace(path)
 
 
 def refresh_client(root, client):
-    build = version()
+    feed, records, build = installed_build()
     stamp = client / '.stearlight-version'
     if stamp.is_file() and stamp.read_text() == build:
-        return
+        return feed
     with tempfile.TemporaryDirectory(prefix='refresh-', dir=root) as temporary:
         candidate = Path(temporary) / 'client'
         candidate.mkdir()
@@ -37,15 +66,19 @@ def refresh_client(root, client):
                 shutil.copytree(asset, target, symlinks=True)
             elif asset.is_file():
                 shutil.copy2(asset, target)
-        if version() != build:
+        prepare_game_buttons(candidate, DESKTOP_TOKEN.read_text().strip())
+        package = candidate / 'package'
+        package.mkdir()
+        for record in records:
+            shutil.copyfile(record, package / record.name)
+        if feed:
+            (package / 'beta').write_text(feed + '\n')
+        if installed_build()[2] != build:
             raise RuntimeError('Steam updated during desktop setup. Open Steam again to use the new build.')
         for name in DATA:
             data = root / 'data' / name
             data.mkdir(parents=True, exist_ok=True)
             (candidate / name).symlink_to(data, target_is_directory=True)
-        for pattern in ('*.installed', '*.manifest'):
-            for record in (SOURCE / 'package').glob(pattern):
-                shutil.copyfile(record, root / 'data/package' / record.name)
         (candidate / stamp.name).write_text(build)
         previous = Path(temporary) / 'previous'
         if client.exists():
@@ -56,6 +89,7 @@ def refresh_client(root, client):
             if previous.exists():
                 previous.rename(client)
             raise
+    return feed
 
 
 def active_client(home, binary):
@@ -65,6 +99,32 @@ def active_client(home, binary):
     except (OSError, ValueError):
         return False
     return pid > 0 and b'STEARLIGHT_STEAM_ROOT=' + os.fsencode(binary.parents[1]) in environment
+
+
+def attach_game_library(client):
+    # Keep Steam's desktop library registry private. Both clients read the
+    # installed manifests and game files from the same registered folder.
+    registry = client / 'steamapps/libraryfolders.vdf'
+    config = client / 'config/libraryfolders.vdf'
+    existing = registry if registry.is_file() else config
+    listing = existing.read_text() if existing.is_file() else '"libraryfolders"\n{\n}\n'
+    path = SOURCE.as_posix()
+    if not re.search(r'^\s*"path"\s+"' + re.escape(path) + r'"', listing, re.MULTILINE):
+        end = listing.rfind('}')
+        if end == -1:
+            raise RuntimeError('Steam could not read its desktop library folders.')
+        slots = [int(slot) for slot in re.findall(r'^\s*"(\d+)"\s*\{', listing, re.MULTILINE)]
+        slot = max(slots, default=0) + 1
+        entry = f'\t"{slot}"\n\t{{\n\t\t"path"\t\t"{path}"\n\t\t"apps"\n\t\t{{\n\t\t}}\n\t}}\n'
+        listing = listing[:end] + entry + listing[end:]
+    elif existing == registry:
+        return
+    # Steam keeps a second copy for clients using the config-folder layout.
+    for destination in (config, registry):
+        temporary = destination.with_suffix('.next')
+        temporary.write_text(listing)
+        temporary.replace(destination)
+
 
 
 def launch(args):
@@ -79,12 +139,16 @@ def launch(args):
         if not running:
             if args == ['-shutdown']:
                 return
-            refresh_client(root, client)
+            feed = refresh_client(root, client)
+            attach_game_library(client)
             for path in (home / '.steam', home / '.local/share', home / '.config', home / '.cache', root / 'tmp'):
                 path.mkdir(parents=True, exist_ok=True)
             for path in (home / '.steam/steam', home / '.steam/root', home / '.local/share/Steam'):
                 path.unlink(missing_ok=True)
                 path.symlink_to(client, target_is_directory=True)
+            sdk = home / '.steam/sdkarm64'
+            sdk.unlink(missing_ok=True)
+            sdk.symlink_to(client / 'linuxarm64', target_is_directory=True)
 
         env = os.environ.copy()
         # KDE's nested X11 display uses software GLX. Gaming Mode's Zink
@@ -98,16 +162,21 @@ def launch(args):
         env.update(HOME=str(home), XDG_DATA_HOME=str(home / '.local/share'),
                    XDG_CONFIG_HOME=str(home / '.config'), XDG_CACHE_HOME=str(home / '.cache'),
                    TMPDIR=str(root / 'tmp'), STEARLIGHT_STEAM_ROOT=str(client), VR_PATHREG_OVERRIDE='/dev/null',
+                   STEAM_ZENITY=DIALOG, SYSTEM_ZENITY='',
                    steam_master_ipc_name_override='127.0.0.1:27772',
                    LD_LIBRARY_PATH=f'{client / RUNTIME / "libs"}:{client / RUNTIME}',
                    LD_PRELOAD=preload, VK_ICD_FILENAMES='/opt/quest/turnip_icd.json',
                    LIBGL_ALWAYS_SOFTWARE='1', LIBGL_DRIVERS_PATH='/usr/lib/aarch64-linux-gnu/dri')
         command = [str(binary)]
         if not running:
-            # The headset's client owns updates. This copy tracks its build
-            # without a second updater or a shared Steam configuration.
-            command += ['-skipinitialbootstrap', '-nobootstrapperupdate', '-noverifyfiles', '-nobigpicture',
-                        '-skipsystemcheck', '-cef-disable-gpu']
+            # Start on the build and update feed already installed by Gaming
+            # Mode so the desktop copy can open without reinstalling Steam.
+            # Advertise a separate private address for Steam logon so signing
+            # in here does not replace Gaming Mode's server session.
+            command += ['-nobootstrapperupdate', '-noverifyfiles', '-nobigpicture', '-noshaders',
+                        '-skipsystemcheck', '-cef-disable-gpu', '-private_ip_override', '127.0.0.1']
+            if feed:
+                command += ['-clientbeta', feed]
             log = os.open(client / 'logs/windowed.log', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             os.dup2(log, 1)
             os.dup2(log, 2)
@@ -117,4 +186,10 @@ def launch(args):
 
 
 if __name__ == '__main__':
-    launch(sys.argv[1:])
+    try:
+        launch(sys.argv[1:])
+    except (OSError, RuntimeError) as error:
+        print(f'Desktop Steam: {error}', file=sys.stderr)
+        if os.environ.get('DISPLAY'):
+            subprocess.run([DIALOG, '--error', '--text=' + str(error)], check=False)
+        sys.exit(1)

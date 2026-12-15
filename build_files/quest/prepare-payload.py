@@ -365,7 +365,8 @@ def main():
         shutil.copytree(browser, overlay / "opt/stearlight-browser", dirs_exist_ok=True)
     else:
         parser.error("Provide --frame-desktop-root to stage Chromium and its ARM64 dependencies")
-    for name in ("desktop-session.sh", "desktop-headset.sh", "desktop-xwayland.sh", "desktop-launcher.sh", "desktop-steam.sh", "desktop-steam-client.py",
+    for name in ("desktop-session.sh", "desktop-headset.sh", "desktop-xwayland.sh", "desktop-launcher.sh",
+                 "desktop-steam.sh", "desktop-steam-client.py", "desktop-steam-dialog.sh", "desktop-steam-game.js",
                  "desktop-manager.py", "steam_channels.py", "chromium-launcher.sh",
                  "desktop-ui-bridge.js", "frame-menu-bridge.js", "frame_menus.py", "gamescope-perf.py", "desktop-windows.js", "desktop-run-app.sh",
                  "plasma-core-session.sh", "prepare-desktop.sh", "desktop-app-session.sh",

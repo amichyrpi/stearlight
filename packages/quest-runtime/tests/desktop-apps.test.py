@@ -158,20 +158,48 @@ class DesktopAppsTests(unittest.TestCase):
             binary = primary / 'steamrtarm64/steam'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'First build')
+            package = primary / 'package'
+            package.mkdir()
+            (package / 'stearlight-channel').write_text('beta\n')
+            (package / 'beta').write_text('old_recovery_feed\n')
+            manifest = package / 'steam_client_publicbeta_linuxarm64.manifest'
+            record = package / 'steam_client_publicbeta_linuxarm64.installed'
+            manifest.write_text('"version" "1"\n')
+            record.write_text('installed files\n')
+            modules = primary / 'steam/games/PlatformMenu.vdf'
+            modules.parent.mkdir(parents=True)
+            modules.write_text('Desktop platform modules\n')
             (primary / 'config').mkdir()
             (primary / 'config/private.vdf').write_text('Gaming Mode')
             root = parent / 'desktop'
             root.mkdir()
             client = root / 'client'
-            with mock.patch.object(desktop_steam, 'SOURCE', primary):
-                desktop_steam.refresh_client(root, client)
+            token = parent / 'token'
+            token.write_text('test-token')
+            bundle = primary / 'steamui/chunk.js'
+            bundle.parent.mkdir()
+            bundle.write_text('SteamClient.Apps.RunGame(id)')
+            bridge = Path(__file__).resolve().parents[1] / 'linux/desktop-steam-game.js'
+            with mock.patch.object(desktop_steam, 'SOURCE', primary), \
+                    mock.patch.object(desktop_steam, 'PLAY_BRIDGE', bridge), \
+                    mock.patch.object(desktop_steam, 'DESKTOP_TOKEN', token):
+                self.assertEqual(desktop_steam.refresh_client(root, client), 'publicbeta')
                 self.assertFalse((client / 'config/private.vdf').exists())
                 (client / 'config/private.vdf').write_text('Desktop Mode')
+                (client / 'package/wrong-feed-download').write_text('stale')
                 binary.write_bytes(b'Second build')
+                manifest.write_text('"version" "2"\n')
                 desktop_steam.refresh_client(root, client)
             self.assertEqual((client / 'steamrtarm64/steam').read_bytes(), b'Second build')
             self.assertEqual((client / 'config/private.vdf').read_text(), 'Desktop Mode')
             self.assertEqual((primary / 'config/private.vdf').read_text(), 'Gaming Mode')
+            self.assertEqual((client / 'package/beta').read_text(), 'publicbeta\n')
+            self.assertEqual((client / 'package' / manifest.name).read_text(), '"version" "2"\n')
+            self.assertEqual((client / 'package' / record.name).read_text(), 'installed files\n')
+            self.assertFalse((client / 'package/wrong-feed-download').exists())
+            self.assertEqual((client / 'steam/games/PlatformMenu.vdf').read_text(), modules.read_text())
+            self.assertIn('globalThis.__stearlightDesktopPlay(id)', (client / 'steamui/chunk.js').read_text())
+            self.assertEqual(bundle.read_text(), 'SteamClient.Apps.RunGame(id)')
 
     def test_windowed_steam_retains_chroot_semaphore_support(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -190,6 +218,28 @@ class DesktopAppsTests(unittest.TestCase):
                 self.assertNotIn('GALLIUM_DRIVER', environment)
                 self.assertNotIn('MESA_LOADER_DRIVER_OVERRIDE', environment)
 
+    def test_windowed_steam_registers_shared_library_without_replacing_private_folders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            client = Path(directory) / 'desktop'
+            primary = Path(directory) / 'primary'
+            for root in (primary, client):
+                (root / 'steamapps').mkdir(parents=True)
+            (client / 'config').mkdir()
+            game = primary / 'steamapps/appmanifest_504230.acf'
+            game.write_text('installed game')
+            private_config = client / 'config/libraryfolders.vdf'
+            private_config.write_text('"libraryfolders"\n{\n\t"4"\n\t{\n\t\t"path" "/existing"\n\t}\n}\n')
+            with mock.patch.object(desktop_steam, 'SOURCE', primary):
+                desktop_steam.attach_game_library(client)
+                registry = client / 'steamapps/libraryfolders.vdf'
+                registered = registry.read_text()
+                desktop_steam.attach_game_library(client)
+            self.assertEqual(registry.read_text(), registered)
+            self.assertEqual(private_config.read_text(), registered)
+            self.assertIn('"/existing"', registered)
+            self.assertIn('"5"', registered)
+            self.assertEqual(registered.count(f'"{primary.as_posix()}"'), 1)
+            self.assertEqual(sorted((primary / 'steamapps').iterdir()), [game])
 
 if __name__ == '__main__':
     unittest.main()

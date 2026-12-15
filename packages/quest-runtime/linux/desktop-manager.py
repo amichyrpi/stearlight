@@ -33,6 +33,7 @@ READY = Path('/run/stearlight/quest/desktop-mode.ready')
 FOCUS = Path('/run/stearlight/quest/desktop-focus.request')
 BOOST = Path('/run/stearlight/quest/performance-boost.request')
 INTERACTION_BOOST = Path('/run/stearlight/quest/interaction-boost.request')
+GAME_REQUEST = MODE.with_name('desktop-game.request')
 PORT = 27771
 
 
@@ -86,6 +87,7 @@ class Manager:
         self.ssh_sequence = 0
         self.focus_at = 0
         self.focus_id = ''
+        self.game_launch_requested = False
         self.menus = FrameMenus(self, STATE, atomic)
 
     def save(self):
@@ -215,6 +217,9 @@ class Manager:
             service.unlink()
 
     def poll(self):
+        if self.game_launch_requested:
+            self.game_launch_requested = False
+            self.call('stop', {})
         if (self.focus_at and time.monotonic() >= self.focus_at and
                 Path('/tmp/stearlight-runtime/stearlight-plasma/wayland-0').is_socket()):
             self.focus_at = 0
@@ -453,6 +458,16 @@ param={STATE}/xorg.%s.log
     def call(self, operation, args):
         if operation == 'status':
             return self.status()
+        if operation == 'launch-game':
+            appid = str(args['appid'])
+            if not re.fullmatch(r'[1-9][0-9]{0,9}', appid):
+                raise ValueError('Invalid Steam AppID')
+            shared = Path('/opt/steam/steamapps', f'appmanifest_{appid}.acf')
+            if not self.running('workspace') or self.remote or not shared.is_file():
+                return {'handled': False}
+            atomic(GAME_REQUEST, appid + '\n')
+            self.game_launch_requested = True
+            return {'handled': True}
         if operation in ('frame-settings', 'launch-app', 'focus-window'):
             return self.menus.call(operation, args)
         if operation == 'performance-boost':

@@ -7,10 +7,16 @@ args=("$@")
 if [ "${#args[@]}" = 0 ];then args=(steam://open/games);fi
 
 # Local games use the Gaming Mode runtime and its SteamVR presentation.
-if [[ "${args[0]}" =~ ^steam://rungameid/([0-9]{1,10})$ ]] &&
+game=
+if [[ "${args[0]}" =~ ^steam://(rungameid|run|launch)/([1-9][0-9]{0,9})/?$ ]];then
+ game=${BASH_REMATCH[2]}
+elif [ "${args[0]}" = -applaunch ] && [[ "${args[1]:-}" =~ ^[1-9][0-9]{0,9}$ ]];then
+ game=${args[1]}
+fi
+if [ -n "$game" ] && [ -f "$root/steamapps/appmanifest_$game.acf" ] &&
    [ "$(cat "$state/desktop-mode.active" 2>/dev/null || true)" = desktop ];then
  request=$(mktemp "$state/desktop-game.XXXXXX")
- printf '%s\n' "${BASH_REMATCH[1]}" >"$request"
+ printf '%s\n' "$game" >"$request"
  mv -f "$request" "$state/desktop-game.request"
  exec /usr/local/bin/stearlight-desktop stop
 fi
