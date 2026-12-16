@@ -192,11 +192,10 @@ static int open_power_channel(int state, const struct identity *app) {
 
 static void handle_power_request(int fd) {
     if (fd < 0) return;
-    char requests[16];
-    ssize_t count = read(fd, requests, sizeof(requests));
-    for (ssize_t i = 0; i < count; ++i) {
+    char request;
+    for (unsigned attempt = 0; attempt < 16 && read(fd, &request, 1) == 1; ++attempt) {
         const char *command;
-        switch (requests[i]) {
+        switch (request) {
             case QUEST_POWER_SLEEP:
                 command = "/system/bin/timeout -k 1 4 /system/bin/input keyevent KEYCODE_SLEEP </dev/null";
                 break;
@@ -214,7 +213,7 @@ static void handle_power_request(int fd) {
             default:
                 continue;
         }
-        fprintf(stderr, "Stearlight chroot: dispatching headset power action %c\n", requests[i]);
+        fprintf(stderr, "Stearlight chroot: dispatching headset power action %c\n", request);
         if (system(command) != 0) fprintf(stderr, "Stearlight chroot: Android power action failed\n");
         return;
     }

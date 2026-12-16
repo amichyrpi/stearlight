@@ -18,13 +18,13 @@
     // Keep Valve's confirmation dialogs and dispatch the confirmed actions through login1.
     for (const [method, operation] of [['RestartPC', 'restart-device'], ['ShutdownPC', 'power-off']]) {
       if (typeof system[method] !== 'function') continue;
-      system[method] = async () => {
-        try {
-          const result = await call(operation);
+      system[method] = () => {
+        const request = call(operation).then(result => {
           if (!result.ok) throw new Error(result.error);
-        } catch (error) {
-          console.error(`Stearlight could not complete ${operation}`, error);
-        }
+        });
+        // Valve also invokes these callbacks without awaiting the result.
+        request.catch(error => console.error(`Stearlight could not complete ${operation}`, error));
+        return request;
       };
     }
   }

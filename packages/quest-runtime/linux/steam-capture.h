@@ -73,11 +73,9 @@ static struct QuestRootCapture* quest_capture_state(void){
 }
 
 static int quest_refresh_capture(struct QuestRootCapture* capture,XImage* image){
- if(!capture)return 0;
- if(quest_copy_share_pixels(capture->staging)){
-  for(unsigned row=0;row<QUEST_SHARE_HEIGHT;row++)
-   memcpy(image->data+(size_t)row*image->bytes_per_line,capture->staging+(size_t)row*QUEST_SHARE_WIDTH*4,QUEST_SHARE_WIDTH*4);
- }
+ if(!capture||!quest_copy_share_pixels(capture->staging))return 0;
+ for(unsigned row=0;row<QUEST_SHARE_HEIGHT;row++)
+  memcpy(image->data+(size_t)row*image->bytes_per_line,capture->staging+(size_t)row*QUEST_SHARE_WIDTH*4,QUEST_SHARE_WIDTH*4);
  return 1;
 }
 Bool XShmGetImage(Display* display,Drawable drawable,XImage* image,int x,int y,unsigned long mask){
@@ -94,10 +92,11 @@ XImage* XGetImage(Display* display,Drawable drawable,int x,int y,unsigned width,
  XImage* image=real?real(display,drawable,x,y,width,height,mask,format):NULL;
  if(x==0&&y==0&&quest_capture_image(display,drawable,image)){
   struct QuestRootCapture* capture=quest_capture_state();
-  if(quest_refresh_capture(capture,image)&&image->bytes_per_line==QUEST_SHARE_WIDTH*4){
+  if(capture&&image->bytes_per_line==QUEST_SHARE_WIDTH*4){
    capture->display=display;
    capture->pixels=image->data;
   }
+  quest_refresh_capture(capture,image);
  }
  return image;
 }

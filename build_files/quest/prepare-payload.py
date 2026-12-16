@@ -8,6 +8,7 @@ import json
 import os
 import re
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -353,6 +354,8 @@ def main():
         run(sys.executable, REPO / "build_files/stage-frame-desktop.py",
             "--root", args.frame_desktop_root, "--output", overlay / "opt/stearlight-desktop")
     elif (desktop / "usr/bin/plasmashell").is_file():
+        validate = runpy.run_path(str(REPO / "build_files/stage-frame-desktop.py"))["validate_required_assets"]
+        validate(desktop)
         shutil.copytree(desktop, overlay / "opt/stearlight-desktop", dirs_exist_ok=True)
     else:
         parser.error("Provide --frame-desktop-root, or stage Plasma in the clean rootfs first")

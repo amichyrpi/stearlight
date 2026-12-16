@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include "../linux/share-mirror.h"
 extern char* program_invocation_short_name;
@@ -28,7 +29,7 @@ static int verify_plain_x11(void* x,void* adapter,Display* display,Window root,s
  if(!image)return 0;
  uint64_t initial=__atomic_load_n(&mirror->frame,__ATOMIC_ACQUIRE);
  unsigned visible=0;
- for(int attempt=0;attempt<110&&visible<90;attempt++){
+ for(int attempt=0;attempt<150&&visible<90;attempt++){
   // Match Steam's non-SHM capture. Reuse the image and read the raw reply.
   xGetImageReq* req=request(display,X_GetImage,sizeof(*req));
   if(!req)break;
@@ -38,9 +39,10 @@ static int verify_plain_x11(void* x,void* adapter,Display* display,Window root,s
   if(!reply(display,&response,0,False))break;
   long length=(long)response.generic.length*4;
   if(length!=(long)image->bytes_per_line*image->height)break;
+  // Count only replies that replace the buffer, even when the scene is static.
+  memset(image->data,0,(size_t)length);
   read_pixels(display,image->data,length);
   if(__atomic_load_n(&mirror->frame,__ATOMIC_ACQUIRE)!=initial&&colored_pixels(image)>1000)visible++;
-  else if(visible)break;
   else usleep(100000);
  }
  image->f.destroy_image(image);

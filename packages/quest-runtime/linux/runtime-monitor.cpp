@@ -1,10 +1,12 @@
 // Keep SteamVR connected while Steam installs its first-launch update.
 #include <openvr.h>
+#include <cerrno>
 #include <csignal>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <sys/wait.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <dirent.h>
 #include <fstream>
@@ -72,12 +74,28 @@ static volatile sig_atomic_t stopping = 0;
 static void stop(int) { stopping = 1; }
 
 static bool sendSteamCommand(const std::string& request) {
-    // Holding a read endpoint prevents an exiting client from causing SIGPIPE.
-    int pipe = open("/home/stearlight/.steam/steam.pipe", O_RDWR|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    // A nonblocking write-only open fails until Steam is listening.
+    int pipe = open("/home/stearlight/.steam/steam.pipe", O_WRONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
     if (pipe < 0) return false;
     struct stat info{};
-    bool sent = fstat(pipe, &info) == 0 && S_ISFIFO(info.st_mode) &&
-        write(pipe, request.data(), request.size()) == static_cast<ssize_t>(request.size());
+    bool sent = false;
+    sigset_t brokenPipe, previous;
+    sigemptyset(&brokenPipe);
+    sigaddset(&brokenPipe, SIGPIPE);
+    if (fstat(pipe, &info) == 0 && S_ISFIFO(info.st_mode) &&
+        pthread_sigmask(SIG_BLOCK, &brokenPipe, &previous) == 0) {
+        // Steam can still close its reader between open and write.
+        sigset_t pending;
+        if (sigpending(&pending) == 0) {
+            ssize_t written = write(pipe, request.data(), request.size());
+            sent = written == static_cast<ssize_t>(request.size());
+            if (written < 0 && errno == EPIPE && !sigismember(&pending, SIGPIPE)) {
+                timespec noWait{};
+                sigtimedwait(&brokenPipe, nullptr, &noWait);
+            }
+        }
+        pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    }
     close(pipe);
     return sent;
 }
@@ -313,7 +331,7 @@ int main(int argc, char** argv) {
         bool desktopAudioReady=desktopKind.empty() || access("/run/stearlight/quest/local-vr-audio.paused",F_OK)==0;
         pid_t previousClient = session.client;
         if (!session.poll(desktopAudioReady) || quest_watch_step() < 0) { failed = true; break; }
-        if (rooted && dashboardReady && desktopKind.empty() &&
+        if (dashboardReady && desktopKind.empty() &&
             previousClient > 0 && session.client != previousClient) {
             // Steam's native StartRestart creates a new main overlay. Wait
             // for that texture and bring the new dashboard back into view.

@@ -62,6 +62,18 @@ UNAVAILABLE_INDEXING_PLUGINS = {
 }
 
 
+def validate_required_assets(destination):
+    for relative in (
+        'etc/skel/Desktop/Return.desktop',
+        'usr/share/applications/steam.desktop',
+        'usr/share/icons/hicolor/scalable/places/distributor-logo-steamdeck.svg',
+        'usr/share/plasma/look-and-feel/com.valve.vapor.deck.desktop/contents/splash/Splash.qml',
+        'usr/share/systemsettings/categories/settings-root-category.desktop',
+    ):
+        if not (destination / relative).is_file():
+            raise ValueError(f'Missing Valve desktop asset: {relative}')
+
+
 def stage(root, destination, append=False):
     root, destination = root.resolve(), destination.resolve()
     if not (root / "usr/bin/plasmashell").is_file():
@@ -184,15 +196,6 @@ def stage(root, destination, append=False):
     copy('usr/share/pixmaps/steamos.png')
     for relative in TREES:
         copy(relative)
-    for relative in (
-        'etc/skel/Desktop/Return.desktop',
-        'usr/share/applications/steam.desktop',
-        'usr/share/icons/hicolor/scalable/places/distributor-logo-steamdeck.svg',
-        'usr/share/plasma/look-and-feel/com.valve.vapor.deck.desktop/contents/splash/Splash.qml',
-        'usr/share/systemsettings/categories/settings-root-category.desktop',
-    ):
-        if not (destination / relative).is_file():
-            raise ValueError(f'Missing Valve desktop asset: {relative}')
     for name in ['org.kde.konsole.desktop', 'org.kde.dolphin.desktop',
                  'org.kde.plasmashell.desktop', 'systemsettings.desktop', 'org.kde.systemsettings.desktop']:
         copy('usr/share/applications/' + name)
@@ -238,6 +241,7 @@ def stage(root, destination, append=False):
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Invalid cached desktop manifest path")
         (destination / relative).unlink(missing_ok=True)
+    validate_required_assets(destination)
     manifest = json.loads(previous_manifest.read_text()).get('files', {}) if append and previous_manifest.exists() else {}
     for file in sorted(destination.rglob("*")):
         if file.is_file() and file != previous_manifest:

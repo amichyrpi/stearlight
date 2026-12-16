@@ -92,15 +92,18 @@ int main(void) {
     int channel[2];
     assert(!pipe2(channel, O_NONBLOCK));
     const char requests[] = {'?', QUEST_POWER_SLEEP, QUEST_POWER_OFF, QUEST_POWER_REBOOT};
-    const char *expected[] = {NULL, "input keyevent KEYCODE_SLEEP",
+    const char *expected[] = {"input keyevent KEYCODE_SLEEP",
         "com.android.internal.intent.action.REQUEST_SHUTDOWN",
         "android.intent.action.REBOOT"};
-    for (size_t i = 0; i < sizeof(requests); ++i) {
+    assert(write(channel[1], requests, sizeof(requests)) == sizeof(requests));
+    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
         command = NULL;
-        assert(write(channel[1], &requests[i], 1) == 1);
         handle_power_request(channel[0]);
-        assert(expected[i] ? command && strstr(command, expected[i]) : !command);
+        assert(command && strstr(command, expected[i]));
     }
+    command = NULL;
+    handle_power_request(channel[0]);
+    assert(!command);
     return 0;
 }
 '''.replace('SOURCE', str(source)))
