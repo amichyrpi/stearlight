@@ -69,6 +69,7 @@ class FrameMenusTests(unittest.TestCase):
         desktop = importlib.util.module_from_spec(spec);spec.loader.exec_module(desktop)
         manager = desktop.Manager.__new__(desktop.Manager)
         manager.remote, manager.focus_at = False, 0
+        manager.game_launch_requested = False
         manager.processes = dict(desktop=object(), workspace=object(), **{'app-terminal': object()})
         manager.running = lambda name: name in manager.processes and name != 'workspace'
         manager.clear_headset_activation, manager.reconcile = Mock(), Mock()

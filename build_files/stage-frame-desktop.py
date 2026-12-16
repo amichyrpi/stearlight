@@ -22,7 +22,9 @@ dbus-daemon dbus-run-session dbus-launch sshd ssh-keygen ssh sftp openssl unix_c
 xrdp xrdp-sesman xrdp-sesexec xrdp-chansrv xrdp-keygen
 Xorg Xvnc xauth xrdb xset xprop xrandr xdpyinfo xkbcomp
 steamos-nested-desktop""".split()
-BINARIES += ['flatpak', 'bwrap', 'xdg-open', 'xdg-mime', 'kcmshell6', 'kdialog']
+BINARIES += ['flatpak', 'bwrap', 'xdg-open', 'xdg-mime', 'xdg-user-dir', 'kcmshell6',
+             'kdialog', 'keditfiletype', 'kfontinst', 'kioclient', 'kmimetypefinder',
+             'steamos-add-to-steam']
 BINARIES += ['gpg', 'gpgv', 'gpgconf', 'gpg-agent', 'gpg-connect-agent',
              'gpgsm', 'dirmngr', 'pinentry', 'pinentry-qt', 'ostree', 'xdg-dbus-proxy']
 TREES = """usr/lib/qt6/plugins usr/lib/qt6/qml usr/lib/kf6 usr/lib/plasma
@@ -44,6 +46,9 @@ TREES += ['usr/lib/vlc', 'usr/lib/qt/plugins', 'usr/share/vlc', 'usr/share/vim',
           'usr/share/glib-2.0/schemas', 'usr/share/applications/steam/steamos-nested-desktop']
 TREES += ['usr/lib/gnupg', 'usr/share/gnupg', 'etc/gnupg']
 TREES += ['usr/lib/spa-0.2/support']
+TREES += ['usr/share/systemsettings', 'usr/share/kxmlgui5', 'usr/share/kcmmouse',
+          'usr/share/kcmkeys', 'usr/share/kcm_recentFiles', 'usr/share/kcmsolidactions',
+          'usr/share/kio_desktop', 'usr/share/kio_filenamesearch', 'usr/share/solid']
 UNAVAILABLE_INDEXING_PLUGINS = {
     # KWin probes this service even when its splash is disabled. The default
     # waits indefinitely for a splash process that this core session omits.
@@ -55,6 +60,18 @@ UNAVAILABLE_INDEXING_PLUGINS = {
     'usr/lib/qt6/plugins/kf6/kded/baloosearchmodule.so',
     'usr/lib/qt6/plugins/kf6/kfileitemaction/tagsfileitemaction.so',
 }
+
+
+def validate_required_assets(destination):
+    for relative in (
+        'etc/skel/Desktop/Return.desktop',
+        'usr/share/applications/steam.desktop',
+        'usr/share/icons/hicolor/scalable/places/distributor-logo-steamdeck.svg',
+        'usr/share/plasma/look-and-feel/com.valve.vapor.deck.desktop/contents/splash/Splash.qml',
+        'usr/share/systemsettings/categories/settings-root-category.desktop',
+    ):
+        if not (destination / relative).is_file():
+            raise ValueError(f'Missing Valve desktop asset: {relative}')
 
 
 def stage(root, destination, append=False):
@@ -141,6 +158,15 @@ def stage(root, destination, append=False):
         copy("usr/bin/" + name)
         if not (root / "usr/bin" / name).is_file():
             copy("usr/lib/" + name)
+    steam_service = destination / 'usr/bin/steamos-add-to-steam'
+    if steam_service.is_file():
+        # A filename can contain quotes. Keep it separate from the Python code.
+        original = r'print(urllib.parse.quote(\"$1\", safe=' + "''" + r'))"'
+        replacement = "print(urllib.parse.quote(sys.argv[1], safe=''))\" \"$1\""
+        script = steam_service.read_text()
+        if original in script:
+            steam_service.write_text(script.replace('import urllib.parse;', 'import sys, urllib.parse;', 1)
+                                     .replace(original, replacement, 1))
     # The recovery image's application catalog is authoritative. Include its
     # native desktop programs rather than selecting only three KDE launchers.
     # Python/system-daemon tools need a full system login and are not bundled.
@@ -161,8 +187,11 @@ def stage(root, destination, append=False):
             copy(binary.relative_to(root))
             copy(entry.relative_to(root))
             applications.append(entry.name)
-    for name in ['deckard-nested-desktop.desktop', 'org.chromium.Chromium.desktop', 'uxterm.desktop']:
+    # Valve's Steam and browser entries are shell launchers. The Quest
+    # session supplies the corresponding commands after relocating Plasma.
+    for name in ['deckard-nested-desktop.desktop', 'org.chromium.Chromium.desktop', 'steam.desktop', 'uxterm.desktop']:
         copy('usr/share/applications/' + name)
+    copy('etc/skel/Desktop/Return.desktop')
     copy("usr/share/wallpapers/Steam Deck Logo Default.jpg")
     copy('usr/share/pixmaps/steamos.png')
     for relative in TREES:
@@ -212,6 +241,7 @@ def stage(root, destination, append=False):
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Invalid cached desktop manifest path")
         (destination / relative).unlink(missing_ok=True)
+    validate_required_assets(destination)
     manifest = json.loads(previous_manifest.read_text()).get('files', {}) if append and previous_manifest.exists() else {}
     for file in sorted(destination.rglob("*")):
         if file.is_file() and file != previous_manifest:

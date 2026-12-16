@@ -17,6 +17,11 @@ fi
 if grep -Fq 'export LD_LIBRARY_PATH="${STEAMROOT}/${STEAM_RT_ARM64}"' "$root/RUNSTEAM.sh";then
  sed -i 's|export LD_LIBRARY_PATH="${STEAMROOT}/${STEAM_RT_ARM64}"|export LD_LIBRARY_PATH="${STEAMROOT}/${STEAM_RT_ARM64}/libs:${STEAMROOT}/${STEAM_RT_ARM64}"|' "$root/RUNSTEAM.sh"
 fi
+# The ARM64 client can update without installing the legacy x86 runtime.
+# In that case keep Valve's fallback library path and still start Steam.
+if grep -Fq 'if [ -f $STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool ]; then' "$root/RUNSTEAM.sh";then
+ sed -i 's|^if \[ -f \$STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool \]; then$|if [ -f "$STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool" ] \&\& [ -x "$STEAMROOT/ubuntu12_32/steam-runtime/run.sh" ]; then|' "$root/RUNSTEAM.sh"
+fi
 if ! grep -Fq '# STEARLIGHT_STEAM_CHANNEL' "$root/RUNSTEAM.sh";then
  temporary="$root/RUNSTEAM.sh.quest-next"
  awk 'BEGIN {done=0} /^STEAM_COMMAND=\($/ && !done {

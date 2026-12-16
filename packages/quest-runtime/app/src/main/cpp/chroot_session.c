@@ -22,6 +22,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "power_actions.h"
+
 #define PACKAGE "net.stearlight.quest"
 #define SETUP_FAILURE 125
 #define REPO "home/stearlight/.local/share/flatpak"
@@ -175,6 +177,46 @@ static int directory_at(int root, const char *path) {
 
 static void fd_path(int fd, char path[64]) {
     snprintf(path, 64, "/proc/self/fd/%d", fd);
+}
+
+static int open_power_channel(int state, const struct identity *app) {
+    if (state < 0 || mkfifoat(state, QUEST_POWER_FIFO, 0600)) return -1;
+    int fd = openat(state, QUEST_POWER_FIFO, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    struct stat status;
+    if (fd >= 0 && !fstat(fd, &status) && S_ISFIFO(status.st_mode) && status.st_uid == 0 &&
+        !fchown(fd, 0, app->gid) && !fchmod(fd, 0660)) return fd;
+    if (fd >= 0) close(fd);
+    unlinkat(state, QUEST_POWER_FIFO, 0);
+    return -1;
+}
+
+static void handle_power_request(int fd) {
+    if (fd < 0) return;
+    char request;
+    for (unsigned attempt = 0; attempt < 16 && read(fd, &request, 1) == 1; ++attempt) {
+        const char *command;
+        switch (request) {
+            case QUEST_POWER_SLEEP:
+                command = "/system/bin/timeout -k 1 4 /system/bin/input keyevent KEYCODE_SLEEP </dev/null";
+                break;
+            case QUEST_POWER_OFF:
+                command = "/system/bin/timeout -k 1 4 /system/bin/am start --user current "
+                    "-n android/com.android.internal.app.ShutdownActivity "
+                    "-a com.android.internal.intent.action.REQUEST_SHUTDOWN "
+                    "--ez android.intent.extra.KEY_CONFIRM false </dev/null";
+                break;
+            case QUEST_POWER_REBOOT:
+                command = "/system/bin/timeout -k 1 4 /system/bin/am start --user current "
+                    "-n android/com.android.internal.app.ShutdownActivity -a android.intent.action.REBOOT "
+                    "--ez android.intent.extra.KEY_CONFIRM false </dev/null";
+                break;
+            default:
+                continue;
+        }
+        fprintf(stderr, "Stearlight chroot: dispatching headset power action %c\n", request);
+        if (system(command) != 0) fprintf(stderr, "Stearlight chroot: Android power action failed\n");
+        return;
+    }
 }
 
 static int bind_fd(const char *source, int target) {
@@ -396,7 +438,8 @@ int main(int argc, char **argv) {
     snprintf(membership, sizeof(membership), "0::/uid_%u/pid_%ld/%s\n", app.uid, owner, name);
     if (parent < 0 || mkdirat(parent, name, 0700)) return failed("creating the app process group");
     int group = directory_at(parent, name);
-    int result = SETUP_FAILURE, gate[2], phantom_lock = -1;
+    int result = SETUP_FAILURE, gate[2], phantom_lock = -1, power = -1;
+    int power_dir = directory_at(files, "tmp");
     char previous_phantom[16];
     bool phantom_changed = false;
     if (group < 0 || write_at(group, "cgroup.freeze", "0") ||
@@ -420,6 +463,7 @@ int main(int argc, char **argv) {
     }
     close(gate[0]);
     if (child > 0) {
+        power = open_power_channel(power_dir, &app);
         // Settings.Global is shared across Android users. The lease owns
         // its original value until the rooted session has fully exited.
         phantom_lock = open("/data/system/stearlight-phantom.lock",
@@ -446,6 +490,7 @@ int main(int argc, char **argv) {
                     break;
                 }
                 if (exited < 0 && errno != EINTR) break;
+                handle_power_request(power);
                 if (ticks++ % 20 == 0) {
                     protect_services(group, 0);
                     protect_services(parent, (int)owner);
@@ -466,6 +511,11 @@ int main(int argc, char **argv) {
     close(gate[1]);
     cleanup(group, membership);
 done:
+    if (power >= 0) {
+        unlinkat(power_dir, QUEST_POWER_FIFO, 0);
+        close(power);
+    }
+    if (power_dir >= 0) close(power_dir);
     if (phantom_changed) restore_phantom_monitor(previous_phantom);
     if (phantom_lock >= 0) close(phantom_lock);
     if (group >= 0) close(group);

@@ -40,6 +40,16 @@ mkdir -p /usr/lib /usr/local/bin
 ln -sf /opt/quest/desktop-manager.py /usr/local/bin/stearlight-desktop
 ln -sf /opt/quest/desktop-launcher.sh /usr/bin/steamos-nested-desktop
 mkdir -p /usr/share/applications
+if [ -f "$desktop/usr/share/applications/steam.desktop" ];then
+ ln -sf /opt/quest/desktop-steam.sh /usr/bin/steam
+ sed -i -E 's#^Exec=env LD_LIBRARY_PATH=[^ ]+ /opt/steam/steamrtarm64/steam( |$)#Exec=/usr/bin/steam\1#' \
+  "$desktop/usr/share/applications/steam.desktop"
+fi
+for directory in wallpapers kio_filenamesearch kio_desktop;do
+ if [ -d "$desktop/usr/share/$directory" ] && [ ! -e "/usr/share/$directory" ];then
+  ln -s "$desktop/usr/share/$directory" "/usr/share/$directory"
+ fi
+done
 for setting in headset wifi bluetooth;do
  case "$setting" in
   headset) name='Headset Settings';icon=preferences-system;;
@@ -54,6 +64,7 @@ Comment=Configure the Quest hardware in Horizon OS
 Exec=/bin/bash /opt/quest/desktop-device-settings.sh $setting
 Icon=$icon
 Terminal=false
+NoDisplay=true
 Categories=Settings;HardwareSettings;
 ENTRY
 done

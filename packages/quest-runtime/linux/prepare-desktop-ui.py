@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Refresh Steam's desktop API adapter without replacing its interface."""
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -77,8 +78,10 @@ def prepare(root):
                     if (root / name).is_file() and b'SteamOSManager.SetUserPassword#1' in (root / name).read_bytes()), None)
     bridge = '\n'.join(Path('/opt/quest', name).read_text() for name in
                        ('desktop-ui-bridge.js', 'frame-menu-bridge.js'))
-    bridge = bridge.replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token.read_text().strip())).encode()
-    prefix = begin + bridge + b'\n' + end
+    bridge = bridge.replace('__STEARLIGHT_DESKTOP_TOKEN__', json.dumps(token.read_text().strip()))
+    bridge = bridge.replace('__STEARLIGHT_ROOTED__',
+                            json.dumps(os.environ.get('STEARLIGHT_LINUX_BACKEND') == 'chroot'))
+    prefix = begin + bridge.encode() + b'\n' + end
 
     entry = root / 'steamui/library.js'
     imports = (re.findall(rb'import\(`\./(chunk~[a-f0-9]+\.js)\?contenthash=[\w-]+`\)', entry.read_bytes())

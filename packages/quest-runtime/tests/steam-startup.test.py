@@ -88,7 +88,7 @@ int main(int n,char** a){
                 state = Path('/proc', str(pid), 'stat').read_text().rsplit(')', 1)[1].split()[0]
                 if state == 'Z':
                     break
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 break
             time.sleep(.01)
         else:

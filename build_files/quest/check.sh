@@ -40,10 +40,12 @@ python3 packages/quest-runtime/tests/mountinfo-cache.test.py
 python3 packages/quest-runtime/tests/steam-input.test.py
 python3 packages/quest-runtime/tests/steam-integrity.test.py
 python3 packages/quest-runtime/tests/frame-menus.test.py
+python3 packages/quest-runtime/tests/desktop-apps.test.py
 python3 packages/quest-runtime/tests/steam-startup.test.py
 python3 packages/quest-runtime/tests/frame-controls.test.py
 if command -v node >/dev/null 2>&1; then
     node packages/quest-runtime/tests/frame-menu-ui.test.cjs
+    node packages/quest-runtime/tests/desktop-update-ui.test.cjs
 else
     echo 'Frame menu JavaScript test skipped: Node is not installed.'
 fi
@@ -104,6 +106,8 @@ cc -O2 -std=c11 -Wall -Wextra -Werror -pthread packages/quest-runtime/tests/robu
 cc -O2 -std=c11 -Wall -Wextra -Werror packages/quest-runtime/tests/capture-matrix.test.c -o "$test_binary"
 "$test_binary"
 python3 packages/quest-runtime/tests/capture-matrix-abi.test.py
+cc -O2 -std=c11 -Wall -Wextra -Werror -pthread packages/quest-runtime/tests/share-mirror-reuse.test.c -ldl -o "$test_binary"
+"$test_binary"
 python3 packages/quest-runtime/tests/network-bridge.test.py
 python3 packages/quest-runtime/tests/network-interfaces.test.py
 python3 packages/quest-runtime/tests/socket-registry.test.py

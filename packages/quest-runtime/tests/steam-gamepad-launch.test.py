@@ -21,7 +21,10 @@ class SteamGamepadLaunchTest(unittest.TestCase):
                 (quest / name).write_text('')
             launcher = root / 'RUNSTEAM.sh'
             command = 'exec "${STEAM_COMMAND[@]}" >"$HOME/steam.log" 2>&1'
-            launcher.write_text('#!/bin/bash\nSTEAM_COMMAND=(\n /bin/true -gamepadui\n)\n' + command + '\n')
+            library_guard = 'if [ -f $STEAMROOT/steamapps/common/FEX-Emu/fex-compat-tool ]; then\n :\nfi\n'
+            launcher.write_text('#!/bin/bash\n' + library_guard +
+                                '# STEARLIGHT_STEAM_CHANNEL\n. /opt/quest/steam-channel-args.sh\n'
+                                'STEAM_COMMAND=(\n /bin/true -gamepadui\n)\n' + command + '\n')
             launcher.chmod(0o755)
             env = dict(os.environ, STEARLIGHT_STEAM_ROOT=str(root), STEARLIGHT_QUEST_ROOT=str(quest))
             prepare = ROOT / 'packages/quest-runtime/linux/prepare-steam-client.sh'
@@ -36,6 +39,8 @@ class SteamGamepadLaunchTest(unittest.TestCase):
             self.assertEqual(launcher.stat().st_mtime_ns, first_stat.st_mtime_ns)
             text = first.decode()
             self.assertEqual(text.count('# STEARLIGHT_ANDROID_GAMEPAD'), 1)
+            self.assertEqual(text.count('. /opt/quest/steam-channel-args.sh'), 1)
+            self.assertIn('[ -x "$STEAMROOT/ubuntu12_32/steam-runtime/run.sh" ]', text)
             self.assertIn(command, text)
             self.assertIn('${LD_PRELOAD:+$LD_PRELOAD:}/opt/quest/libquest_android_gamepad.so', text)
             subprocess.run(['bash', '-n', str(launcher)], check=True)
