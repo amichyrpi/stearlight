@@ -71,5 +71,11 @@
     "name": "Sonic Mania",
     "status": "unsupported",
     "notes": "Installation gets stuck on the SteamOS loading screen and does not complete. May require additional FEX/Proton configuration. [Issue #30](https://github.com/amichyrpi/stearlight/issues/30)."
+  },
+  {
+    "appid": 1701130,
+    "name": "GRAB",
+    "status": "playable",
+    "notes": "Launches and supports gameplay; performance and feature coverage may vary."
   }
 ]
