@@ -5,9 +5,8 @@ on:
   push:
     branches: [main]
     paths: [.github/workflows/pr-size.yml]
-  workflow_run:
-    workflows: [PR metadata event]
-    types: [completed]
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -15,7 +14,6 @@ permissions:
 jobs:
   prepare-config:
     name: Prepare PR size config
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.path == '.github/workflows/pr-metadata.yml' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: read
@@ -63,22 +61,13 @@ jobs:
             ];
 
             core.setOutput("labels_json", JSON.stringify(managedLabels));
-            const run = context.payload.workflow_run;
-            // GitHub may omit the associated PR list, especially for forks.
-            const pulls = run?.head_repository && run.head_branch ? await github.paginate(github.rest.pulls.list, {
-              ...context.repo,
-              state: "open",
-              head: `${run.head_repository.owner.login}:${run.head_branch}`,
-              per_page: 100,
-            }) : [];
-            const targets = pulls.filter((pr) =>
-              pr.head.repo?.id === run.head_repository.id && pr.head.sha === run.head_sha
-            ).map((pr) => ({ number: pr.number, base: pr.base.sha, head: pr.head.sha }));
+            const pr = context.payload.pull_request;
+            const targets = pr ? [{ number: pr.number, base: pr.base.sha, head: pr.head.sha }] : [];
             core.setOutput("targets", JSON.stringify(targets));
   sync-label-definitions:
     name: Sync PR size label definitions
     needs: prepare-config
-    if: github.event_name != 'workflow_run'
+    if: github.event_name != 'pull_request_target'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -135,7 +124,7 @@ jobs:
   label:
     name: Label PR size (${{ matrix.target.number }})
     needs: prepare-config
-    if: github.event_name == 'workflow_run' && needs.prepare-config.outputs.targets != '[]'
+    if: github.event_name == 'pull_request_target' && needs.prepare-config.outputs.targets != '[]'
     runs-on: ubuntu-24.04
     permissions:
       issues: read
